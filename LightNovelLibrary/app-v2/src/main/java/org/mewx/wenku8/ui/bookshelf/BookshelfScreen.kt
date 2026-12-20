@@ -1,6 +1,8 @@
 package org.mewx.wenku8.ui.bookshelf
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Search
@@ -185,6 +188,7 @@ object BookshelfTestTags {
     const val BATCH_DONE = "bookshelf_batch_done"
     const val CONFIRM_REMOVE_BUTTON = "bookshelf_confirm_remove_button"
     const val EMPTY_SHELF_STATE = "bookshelf_empty_shelf_state"
+    const val IMPORT_LOCAL_BOOK_BUTTON = "bookshelf_import_local_book_button"
     const val EMPTY_FILTER_STATE = "bookshelf_empty_filter_state"
     const val SPINE_3D_CONTAINER = "bookshelf_spine3d_container"
     const val SPINE_3D_STAGE = "bookshelf_spine3d_stage"
@@ -256,6 +260,62 @@ fun BookshelfScreen(
     val snapshot by bookshelfRepository
         .observeBookshelfSnapshot()
         .collectAsStateWithLifecycle(initialValue = bookshelfRepository.latestSnapshot.value)
+
+    var isImportingLocalBook by remember { mutableStateOf(false) }
+    val localBookPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null || isImportingLocalBook) return@rememberLauncherForActivityResult
+        isImportingLocalBook = true
+        coroutineScope.launch {
+            try {
+                when (val result = bookshelfRepository.importLocalBookFromUri(context.contentResolver, uri)) {
+                    is org.mewx.wenku8.data.repository.LocalBookImportResult.Success -> {
+                        val msg = if (result.imageCount > 0) {
+                            context.getString(
+                                R.string.bookshelf_import_success_with_images_format,
+                                result.title,
+                                result.chapterCount,
+                                result.imageCount,
+                            )
+                        } else {
+                            context.getString(
+                                R.string.bookshelf_import_success_format,
+                                result.title,
+                                result.chapterCount,
+                            )
+                        }
+                        snackbarHostState.showSnackbar(msg)
+                    }
+
+                    is org.mewx.wenku8.data.repository.LocalBookImportResult.Failure -> {
+                        val msgRes = when (result.reason) {
+                            org.mewx.wenku8.data.repository.LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT ->
+                                R.string.bookshelf_import_error_unsupported
+                            org.mewx.wenku8.data.repository.LocalBookImportResult.Failure.Reason.FILE_TOO_LARGE ->
+                                R.string.bookshelf_import_error_too_large
+                            org.mewx.wenku8.data.repository.LocalBookImportResult.Failure.Reason.EMPTY_CONTENT ->
+                                R.string.bookshelf_import_error_empty
+                            org.mewx.wenku8.data.repository.LocalBookImportResult.Failure.Reason.CORRUPT_ARCHIVE ->
+                                R.string.bookshelf_import_error_corrupt
+                            org.mewx.wenku8.data.repository.LocalBookImportResult.Failure.Reason.IO_ERROR ->
+                                R.string.bookshelf_import_error_io
+                        }
+                        snackbarHostState.showSnackbar(context.getString(msgRes))
+                    }
+                }
+            } finally {
+                isImportingLocalBook = false
+            }
+        }
+    }
+    val launchLocalBookImport: () -> Unit = {
+        if (!isImportingLocalBook) {
+            localBookPickerLauncher.launch(
+                arrayOf("application/epub+zip", "text/plain", "application/octet-stream", "*/*"),
+            )
+        }
+    }
 
     var internalLocalQuery by rememberSaveable { mutableStateOf("") }
     var internalActiveFilterKey by rememberSaveable { mutableStateOf("all") }
@@ -530,7 +590,7 @@ fun BookshelfScreen(
             item(key = "shelf_header_controls") {
                 BookshelfHeaderSection(
                     totalShelfCount = snapshot.allShelfItems.size,
-                    isShelfTaskRunning = isShelfTaskRunning,
+                    isShelfTaskRunning = isShelfTaskRunning || isImportingLocalBook,
                     isEinkMode = isEinkMode,
                     viewMode = viewMode,
                     onViewModeSelected = onViewModeSelected,
@@ -540,6 +600,7 @@ fun BookshelfScreen(
                     onShowSmartUpdateMenuChange = { showSmartUpdateMenu = it },
                     showSortMenu = showSortMenu,
                     onShowSortMenuChange = { showSortMenu = it },
+                    onImportLocalBookClick = launchLocalBookImport,
                     onCloudSyncClick = { launchCloudSync(forceRefreshAll = false) },
                     onSmartUpdateAllClick = {
                         launchSmartUpdate(snapshot.allShelfItems.map { it.aid })
@@ -588,7 +649,8 @@ fun BookshelfScreen(
             if (snapshot.allShelfItems.isEmpty()) {
                 item(key = "empty_shelf_state") {
                     EmptyBookshelfCard(
-                        isSyncOrUpdateRunning = isShelfTaskRunning,
+                        isSyncOrUpdateRunning = isShelfTaskRunning || isImportingLocalBook,
+                        onImportLocalBookClick = launchLocalBookImport,
                         onCloudSyncClick = { launchCloudSync(forceRefreshAll = false) },
                         onOpenOnlineSearch = { onOpenOnlineSearch(localQuery) },
                     )
@@ -975,6 +1037,7 @@ private fun BookshelfHeaderSection(
     onShowSmartUpdateMenuChange: (Boolean) -> Unit,
     showSortMenu: Boolean,
     onShowSortMenuChange: (Boolean) -> Unit,
+    onImportLocalBookClick: () -> Unit,
     onCloudSyncClick: () -> Unit,
     onSmartUpdateAllClick: () -> Unit,
     onForceRefreshCloudClick: () -> Unit,
@@ -1082,6 +1145,30 @@ private fun BookshelfHeaderSection(
                             onForceRefreshCloudClick()
                         },
                         modifier = Modifier.testTag(BookshelfTestTags.FORCE_CLOUD_SYNC_MENU_ITEM),
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.bookshelf_import_local_action),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                                Text(
+                                    text = stringResource(R.string.bookshelf_import_local_menu_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(imageVector = Icons.Outlined.FileOpen, contentDescription = null)
+                        },
+                        enabled = !isShelfTaskRunning,
+                        onClick = {
+                            onShowSmartUpdateMenuChange(false)
+                            onImportLocalBookClick()
+                        },
+                        modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_BUTTON),
                     )
                 }
             }
@@ -2306,6 +2393,7 @@ private fun BookshelfMultiSelectFloatingToolbar(
 @Composable
 private fun EmptyBookshelfCard(
     isSyncOrUpdateRunning: Boolean,
+    onImportLocalBookClick: () -> Unit,
     onCloudSyncClick: () -> Unit,
     onOpenOnlineSearch: () -> Unit,
 ) {
@@ -2348,6 +2436,24 @@ private fun EmptyBookshelfCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Button(
+                    onClick = onImportLocalBookClick,
+                    enabled = !isSyncOrUpdateRunning,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.FileOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.bookshelf_import_local_action),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
                 FilledTonalButton(
                     onClick = onCloudSyncClick,
                     enabled = !isSyncOrUpdateRunning,
@@ -2365,7 +2471,7 @@ private fun EmptyBookshelfCard(
                         softWrap = false,
                     )
                 }
-                Button(
+                FilledTonalButton(
                     onClick = onOpenOnlineSearch,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 ) {

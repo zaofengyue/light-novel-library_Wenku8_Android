@@ -805,7 +805,7 @@ class BookshelfRepository(
         aids: List<Int>,
         appLanguage: Wenku8API.AppLanguage,
     ): SmartBatchUpdateSummary {
-        val targetAids = aids.distinct().filter { it > 0 }
+        val targetAids = aids.distinct().filter { it > 0 && !LocalBookImporter.isLocalAid(it) }
         if (targetAids.isEmpty() || !catalogGateway.isApiConfigured) {
             return SmartBatchUpdateSummary(0, 0, 0)
         }
@@ -1057,16 +1057,21 @@ class BookshelfRepository(
         val activeAccountKey = resolveActiveLedgerAccountKey()
         val ledgerDao = database.cloudBookcaseLedgerDao()
 
+        val remoteTargetAids = targetAids.filterNot(LocalBookImporter::isLocalAid)
         database.withTransaction {
             database.novelDao().removeNovelsFromBookshelf(targetAids)
             if (deleteOfflineCache) {
                 database.chapterContentDao().deleteChapterContentsForNovels(targetAids)
             }
 
-            val existingLedgerEntries = ledgerDao.getEntriesForAids(targetAids)
-            if (removeFromCloudIfSignedIn) {
+            val existingLedgerEntries = if (remoteTargetAids.isEmpty()) {
+                emptyList()
+            } else {
+                ledgerDao.getEntriesForAids(remoteTargetAids)
+            }
+            if (removeFromCloudIfSignedIn && remoteTargetAids.isNotEmpty()) {
                 if (activeAccountKey != null) {
-                    val tombstones = targetAids.map { aid ->
+                    val tombstones = remoteTargetAids.map { aid ->
                         CloudBookcaseLedgerEntity(
                             accountKey = activeAccountKey,
                             aid = aid,
@@ -1112,8 +1117,8 @@ class BookshelfRepository(
             source = if (removeFromCloudIfSignedIn) "user" else "local",
         )
 
-        if (removeFromCloudIfSignedIn && catalogGateway.isApiConfigured && isSignedInOrSaved()) {
-            for (aid in targetAids) {
+        if (removeFromCloudIfSignedIn && remoteTargetAids.isNotEmpty() && catalogGateway.isApiConfigured && isSignedInOrSaved()) {
+            for (aid in remoteTargetAids) {
                 val res = removeNovelFromCloudWithSingleRelogin(aid)
                 if (res is WenkuApiResult.Success ||
                     (res is WenkuApiResult.ServerErrorCode && res.numericCode == SERVER_CODE_NOT_IN_BOOKSHELF)
@@ -1148,6 +1153,19 @@ class BookshelfRepository(
             purgeNonBookshelfCoverIfEmptied = true,
             coverUrlProvider = catalogGateway::resolveCoverUrl,
         )
+    }
+
+    suspend fun importLocalBookFromUri(
+        contentResolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+    ): LocalBookImportResult {
+        val importer = LocalBookImporter(
+            database = database,
+            storageRootProvider = { appContext?.filesDir ?: assetRootsProvider().firstOrNull() },
+            wallClockMs = wallClockMs,
+            ioDispatcher = ioDispatcher,
+        )
+        return importer.importFromUri(contentResolver, uri)
     }
 
     suspend fun clearCachedChaptersForNovels(aids: List<Int>) = withContext(ioDispatcher) {

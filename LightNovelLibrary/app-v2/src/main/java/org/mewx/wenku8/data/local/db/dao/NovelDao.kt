@@ -103,6 +103,9 @@ interface NovelDao {
     @Query("SELECT aid FROM novels")
     suspend fun getAllNovelIds(): List<Int>
 
+    @Query("SELECT COALESCE(MAX(aid), :minInclusive - 1) FROM novels WHERE aid >= :minInclusive")
+    suspend fun getMaxAidAtLeast(minInclusive: Int): Int
+
     @Query("SELECT aid, full_intro FROM novels WHERE aid IN (:aids) AND full_intro != ''")
     suspend fun getCachedFullIntrosByAids(aids: List<Int>): List<NovelFullIntroProjection>
 

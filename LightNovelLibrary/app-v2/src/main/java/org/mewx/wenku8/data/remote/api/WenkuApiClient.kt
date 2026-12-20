@@ -289,6 +289,9 @@ class WenkuApiClient(
 
     override fun resolveCoverUrl(aid: Int): String {
         if (aid <= 0) return ""
+        if (org.mewx.wenku8.data.repository.LocalBookImporter.isLocalAid(aid)) {
+            return org.mewx.wenku8.data.repository.LocalBookImporter.localCoverUrl(aid)
+        }
         return paramsFactory.resolveCoverUrl(aid)
     }
 

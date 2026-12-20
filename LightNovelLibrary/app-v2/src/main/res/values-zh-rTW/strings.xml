@@ -845,4 +845,14 @@
     <string name="reader_appearance_custom_color_sat_format">飽和度：%1$d%%</string>
     <string name="reader_appearance_custom_color_light_format">亮度：%1$d%%</string>
     <string name="reader_appearance_custom_color_apply">套用</string>
+    <!-- Local Book Import (EPUB / TXT) -->
+    <string name="bookshelf_import_local_action">匯入本地書籍</string>
+    <string name="bookshelf_import_local_menu_desc">支援 .epub（含封面與插圖）與 .txt（自動分章）</string>
+    <string name="bookshelf_import_success_format">已匯入《%1$s》（共 %2$d 章）</string>
+    <string name="bookshelf_import_success_with_images_format">已匯入《%1$s》（共 %2$d 章，%3$d 張插圖）</string>
+    <string name="bookshelf_import_error_unsupported">不支援的檔案格式，請選擇 .epub 或 .txt 檔案</string>
+    <string name="bookshelf_import_error_too_large">檔案過大（單檔案上限 64 MB）</string>
+    <string name="bookshelf_import_error_empty">未能從檔案中解析出可讀章節</string>
+    <string name="bookshelf_import_error_corrupt">檔案損毀或格式異常，無法解析</string>
+    <string name="bookshelf_import_error_io">讀取或儲存檔案失敗，請重試</string>
 </resources>

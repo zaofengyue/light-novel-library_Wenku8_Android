@@ -107,6 +107,12 @@ interface TocDao {
     @Query("SELECT cid FROM chapters WHERE aid = :aid")
     suspend fun getChapterIdsForNovel(aid: Int): List<Int>
 
+    @Query("SELECT COALESCE(MAX(vid), :minInclusive - 1) FROM volumes WHERE vid >= :minInclusive")
+    suspend fun getMaxVidAtLeast(minInclusive: Int): Int
+
+    @Query("SELECT COALESCE(MAX(cid), :minInclusive - 1) FROM chapters WHERE cid >= :minInclusive")
+    suspend fun getMaxCidAtLeast(minInclusive: Int): Int
+
     @Query("SELECT * FROM volumes WHERE aid IN (:aids) ORDER BY aid ASC, volume_order ASC")
     suspend fun getVolumesForNovelsChunk(aids: List<Int>): List<VolumeEntity>
 
