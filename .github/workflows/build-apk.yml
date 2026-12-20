@@ -1,6 +1,11 @@
-name: Build APK
+name: Build APK & Release
 
 on:
+  push:
+    branches: [ "master" ]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
   workflow_dispatch:
     inputs:
       build_type:
@@ -12,6 +17,28 @@ on:
           - debug
           - release
           - both
+      bump:
+        description: "Version increment when release_tag is left blank"
+        required: true
+        type: choice
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      release_tag:
+        description: "Optional explicit GitHub Release tag (e.g. v2.1.0; overrides auto-increment)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+# Queue concurrent runs so auto-incremented version tags never collide.
+concurrency:
+  group: build-and-release-${{ github.ref }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -19,12 +46,78 @@ defaults:
 
 jobs:
   build:
-    name: Build :app-v2 (${{ inputs.build_type || 'debug' }})
+    name: Build :app-v2 (${{ inputs.build_type || 'debug' }}) & Publish Release
     runs-on: ubuntu-latest
 
     steps:
       # api/ is a private submodule; Gradle automatically falls back to api-stub.
       - uses: actions/checkout@v6
+
+      - name: Compute next version (starting from 2.0.0)
+        id: version
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump || 'patch' }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+            if [[ "$TAG" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+              MAJOR="${BASH_REMATCH[1]}"
+              MINOR="${BASH_REMATCH[2]}"
+              PATCH="${BASH_REMATCH[3]}"
+              VERSION="${MAJOR}.${MINOR}.${PATCH}"
+              VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+            else
+              VERSION="2.0.0"
+              VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))
+            fi
+          else
+            LATEST_TAG="$(
+              gh release list --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null \
+                | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+                | sort -V \
+                | tail -n1 || true
+            )"
+
+            if [[ -z "$LATEST_TAG" ]]; then
+              VERSION="2.0.0"
+              MAJOR=2
+              MINOR=0
+              PATCH=0
+            else
+              VER="${LATEST_TAG#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$VER"
+              case "$BUMP" in
+                major)
+                  MAJOR=$((MAJOR + 1))
+                  MINOR=0
+                  PATCH=0
+                  ;;
+                minor)
+                  MINOR=$((MINOR + 1))
+                  PATCH=0
+                  ;;
+                *)
+                  PATCH=$((PATCH + 1))
+                  ;;
+              esac
+              VERSION="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+
+            TAG="v${VERSION}"
+            VERSION_CODE=$((MAJOR * 10000 + MINOR * 100 + PATCH))
+          fi
+
+          echo "Resolved release tag: $TAG (versionName=$VERSION, versionCode=$VERSION_CODE)"
+          {
+            echo "tag=$TAG"
+            echo "version_name=$VERSION"
+            echo "version_code=$VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
@@ -42,30 +135,80 @@ jobs:
       - name: Assemble defaultDebug APK
         if: ${{ (inputs.build_type || 'debug') == 'debug' }}
         run: |
-          ./gradlew -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" --max-workers=2 --stacktrace :app-v2:assembleDefaultDebug
+          ./gradlew \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
+            --max-workers=2 --stacktrace :app-v2:assembleDefaultDebug
 
       - name: Assemble defaultRelease APK (unsigned)
         if: ${{ inputs.build_type == 'release' }}
         run: |
-          ./gradlew -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" --max-workers=2 --stacktrace :app-v2:assembleDefaultRelease
+          ./gradlew \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
+            --max-workers=2 --stacktrace :app-v2:assembleDefaultRelease
 
       - name: Assemble defaultDebug & defaultRelease APKs
         if: ${{ inputs.build_type == 'both' }}
         run: |
-          ./gradlew -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" --max-workers=2 --stacktrace :app-v2:assembleDefault
+          ./gradlew \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
+            --max-workers=2 --stacktrace :app-v2:assembleDefault
 
-      - name: Upload defaultDebug APK
-        if: ${{ (inputs.build_type || 'debug') == 'debug' || inputs.build_type == 'both' }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: app-v2-default-debug
-          path: LightNovelLibrary/app-v2/build/outputs/apk/default/debug/*.apk
-          if-no-files-found: error
+      - name: Publish APK(s) to GitHub Release
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
 
-      - name: Upload defaultRelease APK (unsigned)
-        if: ${{ inputs.build_type == 'release' || inputs.build_type == 'both' }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: app-v2-default-release-unsigned
-          path: LightNovelLibrary/app-v2/build/outputs/apk/default/release/*.apk
-          if-no-files-found: error
+          rm -rf release-assets
+          mkdir -p release-assets
+
+          if [[ "$BUILD_TYPE" == "debug" || "$BUILD_TYPE" == "both" ]]; then
+            DEBUG_APKS=(LightNovelLibrary/app-v2/build/outputs/apk/default/debug/*.apk)
+            if [[ ${#DEBUG_APKS[@]} -eq 0 ]]; then
+              echo "::error::No defaultDebug APK found"
+              exit 1
+            fi
+            cp "${DEBUG_APKS[0]}" "release-assets/wenku8-v${VERSION_NAME}-debug.apk"
+          fi
+
+          if [[ "$BUILD_TYPE" == "release" || "$BUILD_TYPE" == "both" ]]; then
+            RELEASE_APKS=(LightNovelLibrary/app-v2/build/outputs/apk/default/release/*.apk)
+            if [[ ${#RELEASE_APKS[@]} -eq 0 ]]; then
+              echo "::error::No defaultRelease APK found"
+              exit 1
+            fi
+            cp "${RELEASE_APKS[0]}" "release-assets/wenku8-v${VERSION_NAME}-release-unsigned.apk"
+          fi
+
+          ASSETS=(release-assets/*.apk)
+          echo "Publishing release assets:"
+          ls -lh "${ASSETS[@]}"
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Version: \`${VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`)"$'\n'
+          NOTES+="Commit: \`${SHORT_SHA}\` | Variant: \`${BUILD_TYPE}\` | Ad-free | \`api-stub\`"
+          if [[ "$BUILD_TYPE" == "release" || "$BUILD_TYPE" == "both" ]]; then
+            NOTES+=$'\n\nNote: `defaultRelease` APK is unsigned.'
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; uploading APK(s) with --clobber."
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes "$NOTES"
+          fi
