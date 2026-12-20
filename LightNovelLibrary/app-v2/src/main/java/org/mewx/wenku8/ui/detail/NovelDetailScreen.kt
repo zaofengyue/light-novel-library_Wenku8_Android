@@ -1243,6 +1243,7 @@ private fun NovelHeroHeaderCard(
     onAuthorClicked: () -> Unit,
     onTagClicked: (String) -> Unit,
 ) {
+    val isLocalBook = org.mewx.wenku8.data.repository.LocalBookImporter.isLocalAid(aid)
     val gradientColors = if (isEinkMode) {
         listOf(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.surface)
     } else {
@@ -1284,7 +1285,9 @@ private fun NovelHeroHeaderCard(
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier
                                 .clip(MaterialTheme.shapes.small)
-                                .clickable { onTagClicked(tag) }
+                                .then(
+                                    if (isLocalBook) Modifier else Modifier.clickable { onTagClicked(tag) },
+                                )
                                 .einkHairlineBorder(MaterialTheme.shapes.small)
                                 .testTag(NovelDetailTestTags.TAG_CHIP_PREFIX + tag),
                         ) {
@@ -1486,14 +1489,24 @@ private fun NovelHeroHeaderCard(
                                 shape = MaterialTheme.shapes.small,
                                 modifier = Modifier
                                     .clip(MaterialTheme.shapes.small)
-                                    .clickable(onClick = onAuthorClicked)
+                                    .then(
+                                        if (isLocalBook) Modifier else Modifier.clickable(onClick = onAuthorClicked),
+                                    )
                                     .testTag(NovelDetailTestTags.AUTHOR_TRIGGER),
                             ) {
                                 Text(
-                                    text = "${stringResource(R.string.detail_author_prefix_format, author)} ›",
+                                    text = if (isLocalBook) {
+                                        stringResource(R.string.detail_author_prefix_format, author)
+                                    } else {
+                                        "${stringResource(R.string.detail_author_prefix_format, author)} ›"
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (isLocalBook) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                     modifier = Modifier.padding(vertical = 2.dp),
                                 )
                             }
