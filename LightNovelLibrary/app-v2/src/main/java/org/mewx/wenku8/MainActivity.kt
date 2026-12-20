@@ -16,7 +16,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -27,11 +26,9 @@ import androidx.compose.ui.Modifier
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import com.google.android.ump.ConsentDebugSettings
 import kotlinx.coroutines.launch
 import org.mewx.wenku8.api.Wenku8API
 import org.mewx.wenku8.data.local.preferences.Wenku8UserPreferences
-import org.mewx.wenku8.ui.detail.LocalAdConsentCanRequestAds
 import org.mewx.wenku8.ui.detail.ReaderLaunchRequest
 import org.mewx.wenku8.ui.navigation.AdaptiveMainScaffold
 import org.mewx.wenku8.ui.navigation.Wenku8DeepLinks
@@ -40,7 +37,6 @@ import org.mewx.wenku8.ui.reader.HardwareVolumeKeyHost
 import org.mewx.wenku8.ui.theme.Wenku8ExpressiveTheme
 import org.mewx.wenku8.ui.theme.applyScreenOrientationMode
 import org.mewx.wenku8.ui.theme.applyTransparentEdgeToEdge
-import org.mewx.wenku8.util.AdConsentDebugConfig
 import org.mewx.wenku8.widget.ContinueReadingAppWidgetProvider
 import org.mewx.wenku8.widget.parseWidgetReaderLaunchRequest
 
@@ -58,7 +54,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
     private var pendingWidgetReaderRequest by mutableStateOf<ReaderLaunchRequest?>(null)
     private var pendingWidgetOpenBookshelf by mutableStateOf(false)
     private var pendingExternalNovelAid by mutableIntStateOf(0)
-    private var hasGatheredAdConsentThisSession: Boolean = false
 
     private val playUpdateLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult(),
@@ -87,7 +82,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
 
     override fun onDestroy() {
         if (isFinishing) {
-            org.mewx.wenku8.ui.detail.ServerSupportBannerPreloader.destroyAll()
             (application as? Wenku8V2Application)?.appContainer?.appUpdateCoordinator?.dispose()
         }
         super.onDestroy()
@@ -157,7 +151,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
         }
 
         val appContainer = (application as Wenku8V2Application).appContainer
-        val adConsentManager = appContainer.adConsentManager
         val donorEntitlementRepository = appContainer.donorEntitlementRepository
         val preferencesRepository = appContainer.userPreferencesRepository
         val discoveryRepository = appContainer.discoveryRepository
@@ -166,28 +159,10 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
         setContent {
             val nullablePreferences by preferencesRepository.preferencesFlow
                 .collectAsStateWithLifecycle(initialValue = null)
-            val donorState by donorEntitlementRepository.state
-                .collectAsStateWithLifecycle()
-            val canRequestAds by appContainer.effectiveCanRequestAds
-                .collectAsStateWithLifecycle()
-            val isPrivacyOptionsRequired by adConsentManager.isPrivacyOptionsRequired
-                .collectAsStateWithLifecycle()
             val coroutineScope = rememberCoroutineScope()
             val activePreferences = nullablePreferences ?: Wenku8UserPreferences()
 
             val loadedPreferences = nullablePreferences
-            val isSuppressedByDonor =
-                donorState is org.mewx.wenku8.data.donor.DonorEntitlementState.Verified &&
-                    activePreferences.donorHideAdsEnabled
-            LaunchedEffect(loadedPreferences != null, isSuppressedByDonor) {
-                if (loadedPreferences != null && !isSuppressedByDonor && !hasGatheredAdConsentThisSession) {
-                    hasGatheredAdConsentThisSession = true
-                    adConsentManager.gatherConsent(
-                        activity = this@MainActivity,
-                        debugConfig = resolveDebugConsentConfig(intent),
-                    )
-                }
-            }
             LaunchedEffect(loadedPreferences?.screenOrientationMode) {
                 val mode = loadedPreferences?.screenOrientationMode ?: return@LaunchedEffect
                 applyScreenOrientationMode(mode)
@@ -197,8 +172,7 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                 themeMode = activePreferences.themeMode,
                 einkModeOverride = activePreferences.einkModeEnabled,
             ) {
-                CompositionLocalProvider(LocalAdConsentCanRequestAds provides canRequestAds) {
-                    // Wait for the initial DataStore snapshot (~1-3ms off disk) before locking in the
+                // Wait for the initial DataStore snapshot (~1-3ms off disk) before locking in the
                     // cold-start destination so a user who chose "本地书架" never flashes "最新" first.
                     if (loadedPreferences == null) {
                         Box(
@@ -267,10 +241,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                                 novelDownloadRepository = appContainer.novelDownloadRepository,
                                 legacyV1StorageMigrator = appContainer.legacyV1StorageMigrator,
                                 legacyMigrationCoordinator = appContainer.legacyMigrationCoordinator,
-                                isPrivacyOptionsRequired = isPrivacyOptionsRequired,
-                                onOpenPrivacyOptions = {
-                                    adConsentManager.showPrivacyOptionsForm(this@MainActivity)
-                                },
                                 appLanguage = loadedPreferences.appLanguage,
                                 networkDiagnosticsViewModelFactory = appContainer.networkDiagnosticsViewModelFactory,
                                 autoOptimizeConnectionEnabled = loadedPreferences.autoOptimizeConnectionEnabled,
@@ -422,32 +392,8 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                             )
                         }
                     }
-                }
             }
         }
-    }
-
-    /**
-     * Optional debug-only UMP geography override via adb launch extras (strictly disabled in
-     * release builds and off by default during normal dev runs).
-     */
-    private fun resolveDebugConsentConfig(incomingIntent: Intent?): AdConsentDebugConfig? {
-        if (!BuildConfig.DEBUG || incomingIntent == null) return null
-        val geographyName = incomingIntent.getStringExtra(EXTRA_DEBUG_UMP_GEOGRAPHY)?.trim()?.lowercase()
-            ?: return null
-        val geography = when (geographyName) {
-            "eea" -> ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_EEA
-            "other" -> ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_OTHER
-            "regulated_us_state" -> ConsentDebugSettings.DebugGeography.DEBUG_GEOGRAPHY_REGULATED_US_STATE
-            else -> return null
-        }
-        val hashedId = incomingIntent.getStringExtra(EXTRA_DEBUG_UMP_TEST_DEVICE_ID)?.trim().orEmpty()
-        val resetBeforeGather = incomingIntent.getBooleanExtra(EXTRA_DEBUG_UMP_RESET, false)
-        return AdConsentDebugConfig(
-            debugGeography = geography,
-            testDeviceHashedIds = listOfNotNull(hashedId.takeIf { it.isNotEmpty() }),
-            resetConsentBeforeGather = resetBeforeGather,
-        )
     }
 
     /**
@@ -465,8 +411,5 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
 
     companion object {
         const val EXTRA_DEBUG_SHOW_WHEN_LOCKED = "debug_show_when_locked"
-        const val EXTRA_DEBUG_UMP_GEOGRAPHY = "debug_ump_geography"
-        const val EXTRA_DEBUG_UMP_TEST_DEVICE_ID = "debug_ump_test_device_id"
-        const val EXTRA_DEBUG_UMP_RESET = "debug_ump_reset"
     }
 }

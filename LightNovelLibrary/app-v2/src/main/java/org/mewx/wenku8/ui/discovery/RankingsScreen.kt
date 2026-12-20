@@ -65,11 +65,6 @@ fun RankingsScreen(
     onOpenNetworkDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
     reselectScrollToTopTrigger: Int = 0,
-    isNetworkAvailableForAdOverride: Boolean? = null,
-    isGmsAvailableForAdOverride: Boolean? = null,
-    canRequestAdsForAdOverride: Boolean? = null,
-    enableLiveAdViewInflation: Boolean = true,
-    hasPreloadedFeedAdOverride: Boolean? = null,
 ) {
     val isEink = LocalEinkMode.current
     var selectedMetric by rememberSaveable {
@@ -303,11 +298,6 @@ fun RankingsScreen(
             },
             onNovelClicked = onNovelClicked,
             onOpenNetworkDiagnostics = onOpenNetworkDiagnostics,
-            isNetworkAvailableForAdOverride = isNetworkAvailableForAdOverride,
-            isGmsAvailableForAdOverride = isGmsAvailableForAdOverride,
-            canRequestAdsForAdOverride = canRequestAdsForAdOverride,
-            enableLiveAdViewInflation = enableLiveAdViewInflation,
-            hasPreloadedFeedAdOverride = hasPreloadedFeedAdOverride,
             modifier = Modifier.weight(1f),
         )
     }

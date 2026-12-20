@@ -282,12 +282,6 @@ fun NovelDetailScreen(
     )? = null,
     isExternalCoverLightboxHidingArtwork: Boolean = false,
     coverLightboxImageFileResolver: (suspend (String) -> File?)? = null,
-    bannerPlacement: InlineBannerPlacement = InlineBannerPlacement.NOVEL_DETAIL_STANDARD,
-    bannerRequestNonce: Int = 0,
-    isNetworkAvailableForAdOverride: Boolean? = null,
-    isGmsAvailableForAdOverride: Boolean? = null,
-    canRequestAdsForAdOverride: Boolean? = null,
-    enableLiveAdViewInflation: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     if (showBackButton) {
@@ -636,17 +630,6 @@ fun NovelDetailScreen(
             },
         ) { innerPadding ->
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val bannerSlotWidthDp = (maxWidth - 32.dp).value.toInt().coerceAtLeast(160)
-                val bannerAdHolder = rememberNovelDetailBannerAdHolder(
-                    aid = aid,
-                    placement = bannerPlacement,
-                    requestNonce = bannerRequestNonce,
-                    availableWidthDp = bannerSlotWidthDp,
-                    isNetworkAvailableOverride = isNetworkAvailableForAdOverride,
-                    isGmsAvailableOverride = isGmsAvailableForAdOverride,
-                    canRequestAdsOverride = canRequestAdsForAdOverride,
-                    enableLiveAdViewInflation = enableLiveAdViewInflation,
-                )
                 val runningDownloadProgress = currentDownloadProgress?.takeIf {
                     it.state == NovelDownloadRunState.RUNNING
                 }
@@ -659,7 +642,7 @@ fun NovelDetailScreen(
                     val targetIndex = computeVolumeLazyItemIndex(
                         showOfflinePreservedBanner = showOfflinePreservedBanner,
                         hasActiveRunningDownload = hasActiveRunningDownload,
-                        showBannerAdCard = bannerAdHolder.shouldRenderVisibleCard,
+                        showBannerAdCard = false,
                         volumeIndexInList = volumeIdx,
                     )
                     if (targetIndex >= 0) {
@@ -914,17 +897,6 @@ fun NovelDetailScreen(
                             expanded = isSynopsisExpanded,
                             onToggleExpanded = { isSynopsisExpanded = !isSynopsisExpanded },
                         )
-                    }
-
-                    // 6. Single Inline Adaptive Banner (between Synopsis and Volume Directory)
-                    if (bannerAdHolder.shouldRenderVisibleCard) {
-                        item(key = "detail_server_support_ad") {
-                            ServerSupportBannerAd(
-                                holder = bannerAdHolder,
-                                canRequestAdsOverride = canRequestAdsForAdOverride,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                        }
                     }
 
                     // 7. Volume Directory Header + Filter + Order Controls

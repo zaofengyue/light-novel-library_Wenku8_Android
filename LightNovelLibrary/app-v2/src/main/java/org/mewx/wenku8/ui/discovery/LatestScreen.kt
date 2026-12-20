@@ -54,11 +54,6 @@ fun LatestScreen(
     onOpenNetworkDiagnostics: () -> Unit,
     modifier: Modifier = Modifier,
     reselectScrollToTopTrigger: Int = 0,
-    isNetworkAvailableForAdOverride: Boolean? = null,
-    isGmsAvailableForAdOverride: Boolean? = null,
-    canRequestAdsForAdOverride: Boolean? = null,
-    enableLiveAdViewInflation: Boolean = true,
-    hasPreloadedFeedAdOverride: Boolean? = null,
 ) {
     val isEink = LocalEinkMode.current
     val categories = LatestFeedCategory.entries
@@ -213,11 +208,6 @@ fun LatestScreen(
                 onNovelClicked = onNovelClicked,
                 onOpenNetworkDiagnostics = onOpenNetworkDiagnostics,
                 sharedTransitionOrigin = sharedOrigin,
-                isNetworkAvailableForAdOverride = isNetworkAvailableForAdOverride,
-                isGmsAvailableForAdOverride = isGmsAvailableForAdOverride,
-                canRequestAdsForAdOverride = canRequestAdsForAdOverride,
-                enableLiveAdViewInflation = enableLiveAdViewInflation,
-                hasPreloadedFeedAdOverride = hasPreloadedFeedAdOverride,
                 modifier = Modifier.fillMaxSize(),
             )
         }

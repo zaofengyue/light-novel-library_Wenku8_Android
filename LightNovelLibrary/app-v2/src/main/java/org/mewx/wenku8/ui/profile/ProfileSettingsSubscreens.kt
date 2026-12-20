@@ -496,8 +496,6 @@ fun ProfileSettingsSubscreen(
     legacyV1StorageMigrator: LegacyV1StorageMigrator? = null,
     legacyMigrationCoordinator: LegacyMigrationCoordinator? = null,
     isPlayStoreChannel: Boolean = BuildConfig.DISTRIBUTION_CHANNEL == "playstore",
-    isPrivacyOptionsRequired: Boolean = false,
-    onOpenPrivacyOptions: () -> Unit = {},
     donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
     isDonorVerified: Boolean = false,
     onTriggerHiddenDonorVerification: () -> Unit = {},
@@ -635,8 +633,6 @@ fun ProfileSettingsSubscreen(
                     AboutAndFeedbackSettingsBody(
                         horizontalPadding = horizontalPadding,
                         isPlayStoreChannel = isPlayStoreChannel,
-                        isPrivacyOptionsRequired = isPrivacyOptionsRequired,
-                        onOpenPrivacyOptions = onOpenPrivacyOptions,
                         donorEntryMode = donorEntryMode,
                         isDonorVerified = isDonorVerified,
                         onTriggerHiddenDonorVerification = onTriggerHiddenDonorVerification,
@@ -2045,8 +2041,6 @@ private fun StorageAndBackupSettingsBody(
 private fun AboutAndFeedbackSettingsBody(
     horizontalPadding: androidx.compose.ui.unit.Dp,
     isPlayStoreChannel: Boolean,
-    isPrivacyOptionsRequired: Boolean,
-    onOpenPrivacyOptions: () -> Unit,
     donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
     isDonorVerified: Boolean = false,
     onTriggerHiddenDonorVerification: () -> Unit = {},
@@ -2107,7 +2101,7 @@ private fun AboutAndFeedbackSettingsBody(
         }
 
         item(key = "about_info_group") {
-            val infoRowCount = if (isPrivacyOptionsRequired) 4 else 3
+            val infoRowCount = 3
             var rowIndex = 0
             ProfileSegmentedListSection(title = stringResource(R.string.profile_about_info_section)) {
                 ProfileSegmentedSettingRow(
@@ -2119,17 +2113,6 @@ private fun AboutAndFeedbackSettingsBody(
                     onClick = { openSafeBrowserUrl(context, PRIVACY_POLICY_URL) },
                     modifier = Modifier.testTag(ProfileStudioTestTags.PRIVACY_POLICY_BUTTON),
                 )
-                if (isPrivacyOptionsRequired) {
-                    ProfileSegmentedSettingRow(
-                        index = rowIndex++,
-                        count = infoRowCount,
-                        icon = Icons.Outlined.Tune,
-                        title = stringResource(R.string.profile_privacy_options_action),
-                        subtitle = stringResource(R.string.profile_privacy_options_desc),
-                        onClick = onOpenPrivacyOptions,
-                        modifier = Modifier.testTag(ProfileStudioTestTags.PRIVACY_OPTIONS_BUTTON),
-                    )
-                }
                 ProfileSegmentedSettingRow(
                     index = rowIndex++,
                     count = infoRowCount,

@@ -56,9 +56,7 @@ android {
             debuggable true
             minifyEnabled false
             enableUnitTestCoverage true
-            // Official Google demo AdMob App ID so local/open-source debug builds never hit
-            // production AdMob inventory or trigger Invalid Traffic policy warnings.
-            manifestPlaceholders = [ADMOB_APP_ID: "ca-app-pub-3940256099942544~3347511713"]
+            // Official Google demo AdMob App ID removed along with ad SDKs.
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             firebaseCrashlytics {
                 mappingFileUploadEnabled false
@@ -69,7 +67,6 @@ android {
             debuggable false
             minifyEnabled true
             shrinkResources true
-            manifestPlaceholders = [ADMOB_APP_ID: "ca-app-pub-7333757578973883~9635263460"]
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             ndk {
                 // Package full unstripped symbols in AAB BUNDLE-METADATA for Play Console
@@ -223,11 +220,6 @@ dependencies {
     implementation 'com.google.firebase:firebase-analytics'
     implementation 'com.google.firebase:firebase-crashlytics'
     implementation 'com.google.firebase:firebase-crashlytics-ndk'
-
-    // Google Mobile Ads Next-Gen SDK for inline adaptive banners + BannerAdPreloader.
-    implementation 'com.google.android.libraries.ads.mobile.sdk:ads-mobile-sdk:1.7.0'
-    // Google User Messaging Platform (UMP) SDK for GDPR / EEA & UK AdMob consent compliance.
-    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
 
     // Google Play In-App Updates (Flexible flow) strictly isolated to the `playstore` flavor
     // so non-Play builds stay GMS-update-free and Play builds never include external APK prompts.

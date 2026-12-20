@@ -83,12 +83,6 @@ class AppContainer(context: Context) {
         UserPreferencesRepository.create(appContext, applicationScope)
     }
 
-    val adConsentManager: org.mewx.wenku8.util.AdConsentManager by lazy {
-        org.mewx.wenku8.util.UmpAdConsentManager(appContext)
-    }
-
-    private val hasStartedConsentGatedAdWarmUp = java.util.concurrent.atomic.AtomicBoolean(false)
-
     val sharedBaseOkHttpClient: OkHttpClient by lazy {
         OkHttpProbeTransport.defaultSharedBaseOkHttpClient()
     }
@@ -346,28 +340,6 @@ class AppContainer(context: Context) {
         )
     }
 
-    /**
-     * Effective ad eligibility combining UMP consent and verified supporter preference.
-     * When a verified installation enables hiding ads, preloading and inline banner slots
-     * stay collapsed with zero network requests.
-     */
-    val effectiveCanRequestAds: StateFlow<Boolean> by lazy {
-        combine(
-            adConsentManager.canRequestAds,
-            donorEntitlementRepository.state,
-            userPreferencesRepository.preferencesFlow
-                .map { it.donorHideAdsEnabled }
-                .distinctUntilChanged(),
-        ) { consentAllows, donorState, hideAds ->
-            val suppressed = (donorState is DonorEntitlementState.Verified) && hideAds
-            consentAllows && !suppressed
-        }.stateIn(
-            scope = applicationScope,
-            started = SharingStarted.Eagerly,
-            initialValue = false,
-        )
-    }
-
     val serverNoticeAndUpdateRepository: ServerNoticeAndUpdateRepository by lazy {
         ServerNoticeAndUpdateRepository(
             transport = wenkuTransport,
@@ -520,30 +492,6 @@ class AppContainer(context: Context) {
             .build()
         builtLoader = loader
         return loader
-    }
-
-    /**
-     * Observes [effectiveCanRequestAds] continuously:
-     * - Mirrors every transition into [ServerSupportBannerPreloader] so GDPR revocation or enabling
-     *   the ad-free preference immediately calls `BannerAdPreloader.destroyAll()`.
-     * - Warms up the Next-Gen Google Mobile Ads SDK in the background at most once, strictly after
-     *   [effectiveCanRequestAds] becomes `true`.
-     */
-    fun triggerConsentGatedAdWarmUp() {
-        if (!hasStartedConsentGatedAdWarmUp.compareAndSet(false, true)) return
-        applicationScope.launch {
-            var hasWarmedUpSdk = false
-            effectiveCanRequestAds.collect { canRequest ->
-                org.mewx.wenku8.ui.detail.ServerSupportBannerPreloader.onConsentStateChanged(canRequest)
-                if (canRequest && !hasWarmedUpSdk) {
-                    hasWarmedUpSdk = true
-                    org.mewx.wenku8.ui.detail.ServerSupportAdInitializer.warmUpInBackground(
-                        context = appContext,
-                        scope = applicationScope,
-                    )
-                }
-            }
-        }
     }
 
     /**

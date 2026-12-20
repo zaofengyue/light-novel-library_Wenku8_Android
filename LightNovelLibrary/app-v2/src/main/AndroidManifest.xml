@@ -4,7 +4,6 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
 
     <queries>
         <!-- Required on Android 11+ (API 30+) to discover and bind system / open-source TTS engines -->
@@ -34,12 +33,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Wenku8V2"
         android:usesCleartextTraffic="true">
-
-        <!-- Required by Google UMP SDK for consent form resolution (Next-Gen GMA SDK receives the
-             same build-type-strict App ID programmatically via InitializationConfig). -->
-        <meta-data
-            android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="${ADMOB_APP_ID}" />
 
         <!-- Official Chromium Cronet MetaDataHolder (CronetManifest):
              Disables GMS/Mainline HTTPFlags so Cronet_ForceHttpEngineInFallback cannot silently

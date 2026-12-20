@@ -226,8 +226,6 @@ fun ProfileAndStudioScreen(
     backupArchiveRepository: BackupArchiveRepository? = null,
     legacyV1StorageMigrator: LegacyV1StorageMigrator? = null,
     legacyMigrationCoordinator: LegacyMigrationCoordinator? = null,
-    isPrivacyOptionsRequired: Boolean = false,
-    onOpenPrivacyOptions: () -> Unit = {},
     onOpenLoginSheet: () -> Unit = {},
     onOpenSettingsSection: ((ProfileSettingsSection) -> Unit)? = null,
     reselectScrollToTopTrigger: Int = 0,
@@ -276,8 +274,6 @@ fun ProfileAndStudioScreen(
             legacyV1StorageMigrator = legacyV1StorageMigrator,
             legacyMigrationCoordinator = legacyMigrationCoordinator,
             isPlayStoreChannel = isPlayStoreChannel,
-            isPrivacyOptionsRequired = isPrivacyOptionsRequired,
-            onOpenPrivacyOptions = onOpenPrivacyOptions,
             donorEntryMode = donorEntryMode,
             isDonorVerified = verifiedDonorState != null,
             onTriggerHiddenDonorVerification = {

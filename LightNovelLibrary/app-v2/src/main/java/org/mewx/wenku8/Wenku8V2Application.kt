@@ -48,7 +48,6 @@ class Wenku8V2Application : Application(), SingletonImageLoader.Factory {
         appContainer.triggerAutomaticInternalMigrationIfNeeded()
         appContainer.triggerStartupAccountAndNoticeSync()
         appContainer.triggerStartupDonorLeaseRenewal()
-        appContainer.triggerConsentGatedAdWarmUp()
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

@@ -149,15 +149,8 @@ import org.mewx.wenku8.reader.model.ReaderPageTurnMode
 import org.mewx.wenku8.reader.model.ReaderPaperPreset
 import org.mewx.wenku8.ui.bookshelf.BookshelfScreen
 import org.mewx.wenku8.ui.components.TooltipIconButton
-import org.mewx.wenku8.ui.detail.InlineBannerPlacement
-import org.mewx.wenku8.ui.detail.LocalAdConsentCanRequestAds
-import org.mewx.wenku8.ui.detail.LocalDiscoveryFeedInlineAdPool
 import org.mewx.wenku8.ui.detail.NovelDetailScreen
-import org.mewx.wenku8.ui.detail.PostReadingAdElevationToken
-import org.mewx.wenku8.ui.detail.PostReadingAdElevationTracker
 import org.mewx.wenku8.ui.detail.ReaderLaunchRequest
-import org.mewx.wenku8.ui.detail.ServerSupportBannerPreloader
-import org.mewx.wenku8.ui.detail.rememberDiscoveryFeedInlineAdPool
 import org.mewx.wenku8.ui.diagnostics.NetworkDiagnosticsScreen
 import org.mewx.wenku8.ui.diagnostics.NetworkDiagnosticsViewModel
 import org.mewx.wenku8.ui.discovery.LatestScreen
@@ -428,8 +421,6 @@ fun AdaptiveMainScaffold(
     novelDownloadRepository: NovelDownloadRepository? = null,
     legacyV1StorageMigrator: LegacyV1StorageMigrator? = null,
     legacyMigrationCoordinator: LegacyMigrationCoordinator? = null,
-    isPrivacyOptionsRequired: Boolean = false,
-    onOpenPrivacyOptions: () -> Unit = {},
     appLanguage: Wenku8API.AppLanguage = Wenku8API.AppLanguage.SC,
     networkDiagnosticsViewModelFactory: NetworkDiagnosticsViewModel.Factory? = null,
     autoOptimizeConnectionEnabled: Boolean = false,
@@ -598,10 +589,6 @@ fun AdaptiveMainScaffold(
     val scaffoldLifecycleOwner = LocalLifecycleOwner.current
     val latestReaderSessionClock by rememberUpdatedState(readerSessionClockMonoMs)
     val latestOnReaderSessionEndedAnalytics by rememberUpdatedState(onReaderSessionEndedAnalytics)
-    val postReadingAdTracker = remember { PostReadingAdElevationTracker() }
-    var postReadingElevationToken by remember {
-        mutableStateOf<PostReadingAdElevationToken?>(null)
-    }
     var activeReaderAccumulatedForegroundMs by rememberSaveable { mutableLongStateOf(0L) }
     var activeReaderSegmentStartedAtMonoMs by remember { mutableStateOf<Long?>(null) }
     var activeReaderSessionNonce by rememberSaveable { mutableIntStateOf(0) }
@@ -686,11 +673,6 @@ fun AdaptiveMainScaffold(
             activeReaderAccumulatedForegroundMs = 0L
             activeReaderSegmentStartedAtMonoMs = if (hostResumedNow) nowMono else null
             activeReaderSessionNonce += 1
-            postReadingAdTracker.onReaderSessionStarted(
-                aid = request.aid,
-                nowMonoMs = nowMono,
-                isForeground = hostResumedNow,
-            )
             val launchSource = when {
                 externalReaderLaunchRequest != null -> "widget"
                 activeFootprintTab != null -> "footprint"
@@ -746,7 +728,6 @@ fun AdaptiveMainScaffold(
             }
             activeProfileSettingsSection = null
             isNetworkDiagnosticsOpen = false
-            postReadingAdTracker.resetActiveSession()
             activeReaderAccumulatedForegroundMs = 0L
             activeReaderSegmentStartedAtMonoMs = null
             activeReaderRequest = null
@@ -1018,84 +999,17 @@ fun AdaptiveMainScaffold(
         // multi-select/local filter, bottom sheets, and dialogs) always take precedence first.
         val scaffoldContext = LocalContext.current
         val scaffoldCoroutineScope = rememberCoroutineScope()
-        val canRequestAds = LocalAdConsentCanRequestAds.current
-        val detailReadyBannerCount by ServerSupportBannerPreloader
-            .readyCountFlow(InlineBannerPlacement.NOVEL_DETAIL_STANDARD)
-            .collectAsStateWithLifecycle()
-        // Shared Discovery inline ad pool scoped ABOVE AnimatedContent so navigating into
-        // CompactNovelDetail and returning to Latest/Rankings preserves already-displayed feed
-        // banners intact with 0ms re-attach and zero refresh.
-        val sharedDiscoveryFeedAdPool = rememberDiscoveryFeedInlineAdPool(
-            poolScopeKey = "scaffold_discovery_shared",
-        )
-        val estimatedDetailBannerWidthDp = remember(maxWidth) {
-            if (maxWidth >= TwoPaneDetailWindowWidthBreakpoint) {
-                ((maxWidth.value - 80f) * 0.56f - 32f).toInt().coerceAtLeast(160)
-            } else {
-                (maxWidth.value - 32f).toInt().coerceAtLeast(160)
-            }
-        }
-        val estimatedDiscoveryBannerWidthDp = remember(maxWidth, isExpandedRailWidth, showTwoPaneExpandedDetail) {
-            when {
-                showTwoPaneExpandedDetail ->
-                    ((maxWidth.value - 80f) * 0.44f - 32f).toInt().coerceAtLeast(160)
-                isExpandedRailWidth ->
-                    (maxWidth.value - 80f - 32f).toInt().coerceAtLeast(160)
-                else ->
-                    (maxWidth.value - 32f).toInt().coerceAtLeast(160)
-            }
-        }
-        val shouldPreloadStandardDetailBanner = canRequestAds && when (activeScene) {
-            ScaffoldSceneState.HomeShell ->
-                selectedDestination != TopLevelDestination.PROFILE || showTwoPaneExpandedDetail
-            is ScaffoldSceneState.SearchStudio,
-            is ScaffoldSceneState.ReadingFootprint,
-            is ScaffoldSceneState.CompactNovelDetail -> true
-            else -> false
-        }
-        // Priority 1: Always warm Novel Detail standard banners (`bufferSize = 3`) first so opening
-        // any book achieves maximum 0ms cache-hit reliability.
-        LaunchedEffect(shouldPreloadStandardDetailBanner, estimatedDetailBannerWidthDp) {
-            if (!shouldPreloadStandardDetailBanner) return@LaunchedEffect
-            withFrameNanos { }
-            ServerSupportBannerPreloader.ensurePreloading(
-                context = scaffoldContext,
-                placement = InlineBannerPlacement.NOVEL_DETAIL_STANDARD,
-                availableWidthDp = estimatedDetailBannerWidthDp,
-                canRequestAds = canRequestAds,
-            )
-        }
-        val shouldPreloadDiscoveryFeedBanner = canRequestAds &&
-            detailReadyBannerCount >= 1 &&
-            activeScene == ScaffoldSceneState.HomeShell &&
-            (selectedDestination == TopLevelDestination.LATEST ||
-                selectedDestination == TopLevelDestination.RANKINGS)
-        // Priority 2: Start Discovery feed preloader (`bufferSize = 2`) only after at least one
-        // Novel Detail banner is cached so cold-start detail reliability is never starved.
-        LaunchedEffect(shouldPreloadDiscoveryFeedBanner, estimatedDiscoveryBannerWidthDp) {
-            if (!shouldPreloadDiscoveryFeedBanner) return@LaunchedEffect
-            withFrameNanos { }
-            ServerSupportBannerPreloader.ensurePreloading(
-                context = scaffoldContext,
-                placement = InlineBannerPlacement.DISCOVERY_FEED_INLINE,
-                availableWidthDp = estimatedDiscoveryBannerWidthDp,
-                canRequestAds = canRequestAds,
-            )
-        }
         val isReaderSceneActive = activeScene is ScaffoldSceneState.Reader
         val latestIsReaderSceneActive by rememberUpdatedState(isReaderSceneActive)
-        val latestActiveReaderAid by rememberUpdatedState(activeReaderRequest?.aid ?: 0)
 
-        // Pause both analytics and post-reading ad-elevation timers synchronously at `ON_PAUSE`
-        // (before Compose stops rendering frames in the background) and resume at `ON_RESUME` only
-        // when the Reader scene is currently visible (#232).
+        // Pause analytics session timing synchronously at `ON_PAUSE` and resume at `ON_RESUME`
+        // only when the Reader scene is currently visible (#232).
         DisposableEffect(scaffoldLifecycleOwner) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_PAUSE -> {
                         isHostResumed = false
                         val nowMono = latestReaderSessionClock()
-                        postReadingAdTracker.onHostPaused(nowMono)
                         activeReaderSegmentStartedAtMonoMs?.let { startedAt ->
                             activeReaderAccumulatedForegroundMs += (nowMono - startedAt).coerceAtLeast(0L)
                             activeReaderSegmentStartedAtMonoMs = null
@@ -1104,21 +1018,8 @@ fun AdaptiveMainScaffold(
                     Lifecycle.Event.ON_RESUME -> {
                         isHostResumed = true
                         hostResumeGeneration += 1
-                        if (latestIsReaderSceneActive && latestActiveReaderAid > 0) {
-                            val nowMono = latestReaderSessionClock()
-                            if (!postReadingAdTracker.hasActiveSessionFor(latestActiveReaderAid)) {
-                                postReadingAdTracker.onReaderSessionStarted(
-                                    aid = latestActiveReaderAid,
-                                    nowMonoMs = nowMono,
-                                    isForeground = true,
-                                    initialAccumulatedForegroundMs = activeReaderAccumulatedForegroundMs,
-                                )
-                            } else {
-                                postReadingAdTracker.onHostResumed(nowMono)
-                            }
-                            if (activeReaderSegmentStartedAtMonoMs == null) {
-                                activeReaderSegmentStartedAtMonoMs = nowMono
-                            }
+                        if (latestIsReaderSceneActive && activeReaderSegmentStartedAtMonoMs == null) {
+                            activeReaderSegmentStartedAtMonoMs = latestReaderSessionClock()
                         }
                     }
                     else -> Unit
@@ -1131,7 +1032,7 @@ fun AdaptiveMainScaffold(
         }
 
         // Also pause/resume when temporarily navigating from Reader into TTS Settings or Network
-        // Diagnostics overlays (and re-seed `postReadingAdTracker` cleanly after Activity recreation).
+        // Diagnostics overlays.
         DisposableEffect(isReaderSceneActive, activeReaderRequest?.aid) {
             val aid = activeReaderRequest?.aid ?: 0
             val nowMono = latestReaderSessionClock()
@@ -1139,18 +1040,6 @@ fun AdaptiveMainScaffold(
             isHostResumed = hostResumedNow
             if (aid > 0) {
                 val activeInForeground = isReaderSceneActive && hostResumedNow
-                if (!postReadingAdTracker.hasActiveSessionFor(aid)) {
-                    postReadingAdTracker.onReaderSessionStarted(
-                        aid = aid,
-                        nowMonoMs = nowMono,
-                        isForeground = activeInForeground,
-                        initialAccumulatedForegroundMs = activeReaderAccumulatedForegroundMs,
-                    )
-                } else if (activeInForeground) {
-                    postReadingAdTracker.onHostResumed(nowMono)
-                } else {
-                    postReadingAdTracker.onHostPaused(nowMono)
-                }
                 if (activeInForeground) {
                     if (activeReaderSegmentStartedAtMonoMs == null) {
                         activeReaderSegmentStartedAtMonoMs = nowMono
@@ -1163,45 +1052,6 @@ fun AdaptiveMainScaffold(
                 }
             }
             onDispose {}
-        }
-
-        // Priority 3: Mid-session one-shot preload (`bufferSize = 1`, total 3+2+1=6) for the 250dp
-        // post-reading banner once foreground reading crosses 10 min (outside 30-min cooldown) and
-        // Detail already has cached inventory ready.
-        LaunchedEffect(
-            activeScene,
-            activeDetailNovelAid,
-            activeReaderSessionNonce,
-            isHostResumed,
-            hostResumeGeneration,
-            canRequestAds,
-            detailReadyBannerCount,
-        ) {
-            if (!isHostResumed ||
-                !canRequestAds ||
-                activeScene !is ScaffoldSceneState.Reader ||
-                activeDetailNovelAid <= 0 ||
-                detailReadyBannerCount < 1
-            ) {
-                return@LaunchedEffect
-            }
-            val remainingMs = postReadingAdTracker.remainingMsUntilPreloadEligible(
-                nowMonoMs = latestReaderSessionClock(),
-            ) ?: return@LaunchedEffect
-            if (remainingMs > 0L) {
-                delay(remainingMs)
-            }
-            val stillEligible = postReadingAdTracker.remainingMsUntilPreloadEligible(
-                nowMonoMs = latestReaderSessionClock(),
-            ) == 0L
-            if (stillEligible) {
-                ServerSupportBannerPreloader.ensurePreloading(
-                    context = scaffoldContext,
-                    placement = InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE,
-                    availableWidthDp = estimatedDetailBannerWidthDp,
-                    canRequestAds = canRequestAds,
-                )
-            }
         }
         var lastExitBackPressMonoMs by remember { mutableLongStateOf(-DOUBLE_BACK_EXIT_WINDOW_MS) }
         var activeExitToast by remember { mutableStateOf<Toast?>(null) }
@@ -1528,7 +1378,6 @@ fun AdaptiveMainScaffold(
         CompositionLocalProvider(LocalImageRouteRetryEpoch provides liveRouteRetryEpoch) {
         val underlyingSceneRouteEpoch = rememberEffectiveRouteRetryEpoch(isOccluded = isCoverLightboxOpen)
         CompositionLocalProvider(
-            LocalDiscoveryFeedInlineAdPool provides sharedDiscoveryFeedAdPool,
             LocalImageRouteRetryEpoch provides underlyingSceneRouteEpoch,
         ) {
         SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
@@ -1916,9 +1765,6 @@ fun AdaptiveMainScaffold(
                                             novelDownloadRepository != null &&
                                             activeDetailNovelAid > 0
                                         ) {
-                                            val activeElevation = postReadingElevationToken?.takeIf {
-                                                it.isFreshAt(SystemClock.elapsedRealtime())
-                                            }
                                             NovelDetailScreen(
                                                 aid = activeDetailNovelAid,
                                                 novelDetailRepository = novelDetailRepository,
@@ -1931,9 +1777,6 @@ fun AdaptiveMainScaffold(
                                                 sharedTransitionOrigin = activeDetailSharedOrigin,
                                                 showBackButton = true,
                                                 onNavigateBack = {
-                                                    if (activeElevation != null) {
-                                                        postReadingElevationToken = null
-                                                    }
                                                     activeDetailNovelAid = 0
                                                     activeDetailSeedItem = null
                                                 },
@@ -1950,12 +1793,6 @@ fun AdaptiveMainScaffold(
                                                 onOpenCoverLightboxWithAnchor = handleOpenCoverLightboxWithAnchor,
                                                 isExternalCoverLightboxHidingArtwork = activeCoverLightboxUrl.isNotBlank() &&
                                                     isCoverLightboxHidingSourceArtwork,
-                                                bannerPlacement = if (activeElevation != null) {
-                                                    InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE
-                                                } else {
-                                                    InlineBannerPlacement.NOVEL_DETAIL_STANDARD
-                                                },
-                                                bannerRequestNonce = activeElevation?.nonce ?: 0,
                                                 modifier = Modifier.fillMaxSize(),
                                             )
                                         }
@@ -2042,8 +1879,6 @@ fun AdaptiveMainScaffold(
                                 legacyMigrationCoordinator = legacyMigrationCoordinator,
                                 isPlayStoreChannel = appUpdateCoordinator?.isPlayStoreChannel
                                     ?: (org.mewx.wenku8.BuildConfig.DISTRIBUTION_CHANNEL == "playstore"),
-                                isPrivacyOptionsRequired = isPrivacyOptionsRequired,
-                                onOpenPrivacyOptions = onOpenPrivacyOptions,
                                 donorEntryMode = donorEntryMode,
                                 isDonorVerified = isDonorVerified,
                                 onTriggerHiddenDonorVerification = {
@@ -2059,9 +1894,6 @@ fun AdaptiveMainScaffold(
                                 bookshelfRepository != null &&
                                 novelDownloadRepository != null
                             ) {
-                                val activeElevation = postReadingElevationToken?.takeIf {
-                                    it.isFreshAt(SystemClock.elapsedRealtime())
-                                }
                                 NovelDetailScreen(
                                     aid = scene.aid,
                                     novelDetailRepository = novelDetailRepository,
@@ -2071,9 +1903,6 @@ fun AdaptiveMainScaffold(
                                     seedDiscoveryItem = activeDetailSeedItem?.takeIf { it.aid == scene.aid },
                                     sharedTransitionOrigin = scene.sharedOrigin,
                                     onNavigateBack = {
-                                        if (activeElevation != null) {
-                                            postReadingElevationToken = null
-                                        }
                                         sceneSaveableStateHolder.removeState(scene.saveableKey())
                                         activeDetailNovelAid = 0
                                         activeDetailSeedItem = null
@@ -2091,12 +1920,6 @@ fun AdaptiveMainScaffold(
                                     onOpenCoverLightboxWithAnchor = handleOpenCoverLightboxWithAnchor,
                                     isExternalCoverLightboxHidingArtwork = activeCoverLightboxUrl.isNotBlank() &&
                                         isCoverLightboxHidingSourceArtwork,
-                                    bannerPlacement = if (activeElevation != null) {
-                                        InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE
-                                    } else {
-                                        InlineBannerPlacement.NOVEL_DETAIL_STANDARD
-                                    },
-                                    bannerRequestNonce = activeElevation?.nonce ?: 0,
                                 )
                             }
                         }
@@ -2187,11 +2010,6 @@ fun AdaptiveMainScaffold(
                                             )
                                         }
                                         activeReaderAccumulatedForegroundMs = 0L
-                                        postReadingAdTracker.onReaderSessionEnded(
-                                            nowMonoMs = nowMono,
-                                        )?.let { elevatedToken ->
-                                            postReadingElevationToken = elevatedToken
-                                        }
                                         sceneSaveableStateHolder.removeState(scene.saveableKey())
                                         activeReaderRequest = null
                                     },

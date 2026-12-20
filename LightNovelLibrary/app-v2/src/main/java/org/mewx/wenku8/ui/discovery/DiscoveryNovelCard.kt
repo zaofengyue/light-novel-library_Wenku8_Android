@@ -79,11 +79,6 @@ import org.mewx.wenku8.domain.model.FeedScrollPosition
 import org.mewx.wenku8.domain.model.PaginatedNovelFeedState
 import org.mewx.wenku8.domain.model.formatCardIntroPreview
 import org.mewx.wenku8.domain.model.normalizeBookStatusText
-import org.mewx.wenku8.ui.detail.BannerAdLoadPhase
-import org.mewx.wenku8.ui.detail.LocalDiscoveryFeedInlineAdPool
-import org.mewx.wenku8.ui.detail.ServerSupportBannerAd
-import org.mewx.wenku8.ui.detail.findHostActivity
-import org.mewx.wenku8.ui.detail.rememberDiscoveryFeedInlineAdPool
 import org.mewx.wenku8.ui.theme.LocalEinkMode
 import org.mewx.wenku8.ui.theme.Wenku8SharedElementKeys
 import org.mewx.wenku8.ui.theme.einkHairlineBorder
@@ -631,27 +626,9 @@ fun PaginatedNovelFeedContent(
     listState: LazyListState = rememberLazyListState(),
     onScrollPositionChanged: ((firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) -> Unit)? = null,
     sharedTransitionOrigin: String = Wenku8SharedElementKeys.NOVEL_DEFAULT_ORIGIN,
-    isNetworkAvailableForAdOverride: Boolean? = null,
-    isGmsAvailableForAdOverride: Boolean? = null,
-    canRequestAdsForAdOverride: Boolean? = null,
-    enableLiveAdViewInflation: Boolean = true,
-    hasPreloadedFeedAdOverride: Boolean? = null,
 ) {
     val isEink = LocalEinkMode.current
-    val canRequestAds = canRequestAdsForAdOverride ?: org.mewx.wenku8.ui.detail.LocalAdConsentCanRequestAds.current
     val hasLoadedItems = feedState.items.isNotEmpty()
-    val hasAdTestOverrides = isNetworkAvailableForAdOverride != null ||
-        isGmsAvailableForAdOverride != null ||
-        canRequestAdsForAdOverride != null ||
-        !enableLiveAdViewInflation
-    val sharedPool = if (hasAdTestOverrides) null else LocalDiscoveryFeedInlineAdPool.current
-    val inlineAdPool = sharedPool ?: rememberDiscoveryFeedInlineAdPool(
-        poolScopeKey = feedState.sortedBy,
-        isNetworkAvailableOverride = isNetworkAvailableForAdOverride,
-        isGmsAvailableOverride = isGmsAvailableForAdOverride,
-        canRequestAdsOverride = canRequestAdsForAdOverride,
-        enableLiveAdViewInflation = enableLiveAdViewInflation,
-    )
 
     LaunchedEffect(feedState.sortedBy, listState, hasLoadedItems, onScrollPositionChanged) {
         val callback = onScrollPositionChanged ?: return@LaunchedEffect
@@ -668,7 +645,6 @@ fun PaginatedNovelFeedContent(
     PullToRefreshBox(
         isRefreshing = feedState.isRefreshing,
         onRefresh = {
-            inlineAdPool.clearSort(feedState.sortedBy.name)
             onRefresh()
         },
         modifier = modifier.fillMaxSize(),
@@ -719,51 +695,11 @@ fun PaginatedNovelFeedContent(
                 // guarantees Compose never anchors scroll position to an overlapping novel `aid`
                 // when switching between 周榜 / 日榜 / 月榜 / 总榜.
                 key(feedState.sortedBy) {
-                    val context = LocalContext.current
-                    val hostActivity = remember(context) { context.findHostActivity() }
-
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val adSlotWidthDp = (maxWidth - 32.dp).value.toInt().coerceAtLeast(160)
-                        val paginationBoundaryCount =
-                            ((feedState.items.size - 1) / DiscoveryFeedAdCadence.ITEMS_PER_PAGE)
-                                .coerceAtLeast(0)
-                        val enabledAdSlotIndices = remember(
-                            feedState.sortedBy,
-                            paginationBoundaryCount,
-                            inlineAdPool,
-                            canRequestAds,
-                            adSlotWidthDp,
-                            hasPreloadedFeedAdOverride,
-                        ) {
-                            if (!inlineAdPool.isAdSlotEligible || paginationBoundaryCount <= 0) {
-                                emptySet()
-                            } else {
-                                buildSet {
-                                    for (slotIndex in 0 until paginationBoundaryCount) {
-                                        val slotKey = "${feedState.sortedBy.name}_slot_$slotIndex"
-                                        val showSlot = inlineAdPool.resolveOrLatchPaginationAd(
-                                            slotKey = slotKey,
-                                            hostContext = hostActivity ?: context,
-                                            availableWidthDp = adSlotWidthDp,
-                                            canRequestAds = canRequestAds,
-                                            staticPreviewReady = hasPreloadedFeedAdOverride ?: true,
-                                        )
-                                        if (showSlot) {
-                                            add(slotIndex)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        val feedEntries = remember(
-                            feedState.items,
-                            inlineAdPool.isAdSlotEligible,
-                            enabledAdSlotIndices,
-                        ) {
+                        val feedEntries = remember(feedState.items) {
                             buildDiscoveryFeedEntries(
                                 items = feedState.items,
-                                adsEnabled = inlineAdPool.isAdSlotEligible,
-                                enabledAdSlotIndices = enabledAdSlotIndices,
+                                adsEnabled = false,
                             )
                         }
 
@@ -822,20 +758,7 @@ fun PaginatedNovelFeedContent(
                                         )
                                     }
 
-                                    is DiscoveryFeedEntry.InlineAd -> {
-                                        val slotKey = "${feedState.sortedBy.name}_slot_${entry.slotIndex}"
-                                        val slotHolder = inlineAdPool.getOrNull(slotKey)
-                                        if (slotHolder != null) {
-                                            ServerSupportBannerAd(
-                                                holder = slotHolder,
-                                                cardTestTag = DiscoveryTestTags.FEED_AD_CARD_PREFIX + entry.slotIndex,
-                                                slotTestTag = DiscoveryTestTags.FEED_AD_SLOT_PREFIX + entry.slotIndex,
-                                                useElevatedTonalContainer = true,
-                                                canRequestAdsOverride = canRequestAdsForAdOverride,
-                                                modifier = Modifier.padding(vertical = 4.dp),
-                                            )
-                                        }
-                                    }
+                                    is DiscoveryFeedEntry.InlineAd -> Unit
                                 }
                             }
 
