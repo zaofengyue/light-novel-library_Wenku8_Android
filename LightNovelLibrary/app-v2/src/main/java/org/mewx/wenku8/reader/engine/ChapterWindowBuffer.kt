@@ -402,7 +402,9 @@ class ChapterWindowBuffer(
         // or `prevMeta` was paginating (e.g. immersive bars hiding asynchronously right after mount),
         // re-paginate purely in memory from the parsed AST so the published layout always matches.
         var postLoadSnapshot: ReaderWindowSnapshot? = null
+        var catchUpAttempts = 0
         while (postLoadSnapshot == null) {
+            val allowAnotherCatchUp = catchUpAttempts < 3
             val configToCatchUp: ReaderLayoutConfig? = stateMutex.withLock {
                 if (openChapterGeneration != myGeneration) {
                     return _snapshotFlow.value
@@ -417,7 +419,8 @@ class ChapterWindowBuffer(
                     currentSlotNow.layout.config != activeConfig
                 val prevMismatch = prevSlotNow is ChapterWindowSlot.Loaded &&
                     prevSlotNow.layout.config != activeConfig
-                if (currentMismatch || prevMismatch) {
+                if (allowAnotherCatchUp && (currentMismatch || prevMismatch)) {
+                    catchUpAttempts += 1
                     activeConfig
                 } else {
                     val initialPageInCurrent = (loadedCurrentSlot as? ChapterWindowSlot.Loaded)

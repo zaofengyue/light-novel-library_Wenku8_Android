@@ -397,61 +397,7 @@ fun ProfileAndStudioScreen(
             }
         }
 
-        // 1. Server Announcement Banner (`NoticeString` SC / TC)
-        if (activeNotice != null && serverNoticeAndUpdateRepository != null) {
-            item(key = "profile_server_notice_banner") {
-                ServerNoticeBannerCard(notice = activeNotice)
-            }
-        }
-
-        // 1b. One-shot supporter status notice (device eviction / entitlement update)
-        if (donorNoticeEvent != null && donorEntitlementRepository != null) {
-            item(key = "profile_donor_notice_banner") {
-                DonorStatusNoticeBanner(
-                    event = donorNoticeEvent,
-                    onDismiss = { donorEntitlementRepository.dismissNoticeEvent() },
-                )
-            }
-        }
-
-        // 1c. Verified Supporter Collector Pass (shown regardless of Wenku8 login)
-        if (donorEntitlementRepository != null && donorEntryMode.isEnabled && verifiedDonorState != null) {
-            item(key = "profile_donor_honor_card") {
-                DonorHonorCard(
-                    state = verifiedDonorState,
-                    hideAdsEnabled = preferences.donorHideAdsEnabled,
-                    entryMode = donorEntryMode,
-                    isCollapsed = preferences.donorCardCollapsed,
-                    onCollapsedChanged = onDonorCardCollapsedChanged,
-                    onHideAdsChanged = onDonorHideAdsChanged,
-                    onRefreshLease = { donorEntitlementRepository.renewIfDue(force = true) },
-                    onLogoutConfirmed = { donorEntitlementRepository.logoutDevice() },
-                )
-            }
-        }
-
-        // 2. Wenku8 Account Card (`cert.wk8` / Avatar / Daily Sign-In)
-        if (userSessionRepository != null && sessionState != null) {
-            item(key = "profile_account_card") {
-                AccountProfileCard(
-                    sessionState = sessionState,
-                    registerPageUrl = userSessionRepository.registerPageUrl,
-                    onOpenLoginSheet = onOpenLoginSheet,
-                    onPerformDailySignIn = { userSessionRepository.performDailySignIn() },
-                    onRefreshProfile = {
-                        if (sessionState is AccountSessionState.OfflineWithSavedAccount) {
-                            userSessionRepository.initializeSessionOnStartup()
-                        } else {
-                            userSessionRepository.refreshProfile()
-                        }
-                    },
-                    onLogoutConfirmed = { userSessionRepository.logout() },
-                    donorBadgeServerCount = verifiedDonorState?.serverCount,
-                )
-            }
-        }
-
-        // 3. Reading Footprint & Bookmarks Summary Hub
+        // 3. Reading Footprint & Bookmarks Summary Hub (local reader mode)
         item(key = "profile_reading_footprint_card") {
             ReadingFootprintCard(
                 totalReadingSeconds = totalReadingSeconds,
@@ -504,27 +450,13 @@ fun ProfileAndStudioScreen(
             }
         }
 
-        // 5. MD3e Segmented Group 2: Connection & Data
+        // 5. MD3e Segmented Group 2: Local Storage, Backup & About
         item(key = "profile_group_connection_data") {
             ProfileSegmentedListSection(
                 title = stringResource(R.string.profile_group_connection_data),
             ) {
-                ProfileSegmentedSwitchRow(
-                    index = 0,
-                    count = 2,
-                    icon = Icons.Outlined.NetworkCheck,
-                    title = stringResource(R.string.profile_network_card_title),
-                    subtitle = networkSummary,
-                    checked = preferences.autoOptimizeConnectionEnabled,
-                    onCheckedChange = onAutoOptimizeConnectionChanged,
-                    switchEnabled = !isStubUnavailable,
-                    onRowClick = onOpenNetworkDiagnostics,
-                    rowTestTag = ProfileStudioTestTags.OPEN_DIAGNOSTICS_BUTTON,
-                    switchTestTag = ProfileStudioTestTags.AUTO_ROUTING_SWITCH,
-                    modifier = Modifier.testTag(ProfileStudioTestTags.ENTRY_NETWORK),
-                )
                 ProfileSegmentedSettingRow(
-                    index = 1,
+                    index = 0,
                     count = 2,
                     icon = Icons.Outlined.Archive,
                     title = stringResource(R.string.profile_storage_title),
@@ -532,55 +464,9 @@ fun ProfileAndStudioScreen(
                     onClick = { openSettingsSection(ProfileSettingsSection.STORAGE_AND_BACKUP) },
                     modifier = Modifier.testTag(ProfileStudioTestTags.ENTRY_STORAGE),
                 )
-            }
-        }
-
-        // 6. MD3e Segmented Group 3: App Updates, Feedback & About
-        item(key = "profile_group_app_support") {
-            val showDonorSupportRow = donorEntitlementRepository != null &&
-                donorEntryMode.isDirectVisibleEntry &&
-                verifiedDonorState == null
-            val groupCount = (if (showDonorSupportRow) 1 else 0) +
-                (if (showUpdateEntry) 1 else 0) +
-                1
-            var rowIndex = 0
-            ProfileSegmentedListSection(
-                title = stringResource(R.string.profile_group_app_support),
-            ) {
-                if (showDonorSupportRow) {
-                    DonorSupportSegmentedRow(
-                        index = rowIndex++,
-                        count = groupCount,
-                        listWidthDp = listWidthDp,
-                        entryMode = donorEntryMode,
-                        onOpenVerificationSheet = onOpenDonorVerificationSheet,
-                    )
-                }
-                if (showUpdateEntry) {
-                    CompactAppUpdateSegmentedRow(
-                        index = rowIndex++,
-                        count = groupCount,
-                        listWidthDp = listWidthDp,
-                        appUpdateUiState = appUpdateUiState,
-                        serverNoticeAndUpdateRepository = serverNoticeAndUpdateRepository,
-                        isPlayStoreChannel = isPlayStoreChannel,
-                        onManualCheckForUpdate = {
-                            coroutineScope.launch {
-                                appUpdateCoordinator?.checkForUpdate(isUserInitiated = true)
-                            }
-                        },
-                        onStartDirectUpdateDownload = {
-                            appUpdateCoordinator?.startDirectUpdateDownload()
-                        },
-                        onCancelUpdateDownload = {
-                            appUpdateCoordinator?.cancelUpdateDownload()
-                        },
-                        onCompleteAppUpdate = { appUpdateCoordinator?.completeUpdate() },
-                    )
-                }
                 ProfileSegmentedSettingRow(
-                    index = rowIndex,
-                    count = groupCount,
+                    index = 1,
+                    count = 2,
                     icon = Icons.Outlined.Info,
                     title = stringResource(R.string.profile_about_section_title),
                     subtitle = stringResource(
@@ -628,11 +514,9 @@ private fun buildAppearanceSummary(preferences: Wenku8UserPreferences): String {
             R.string.profile_lang_sc
         },
     )
-    val homeLabel = stringResource(preferences.defaultHomeDestination.optionLabelResId)
     val parts = buildList {
         add(themeLabel)
         add(langLabel)
-        add(homeLabel)
         if (preferences.screenOrientationMode != AppScreenOrientationMode.AUTO) {
             add(stringResource(preferences.screenOrientationMode.labelResId))
         }

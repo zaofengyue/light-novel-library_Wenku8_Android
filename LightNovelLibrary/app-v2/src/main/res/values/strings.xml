@@ -380,7 +380,7 @@
 
     <!-- Profile MD3e Segmented List & Drill-Down Subscreens -->
     <string name="profile_group_reading_preferences">偏好与阅读</string>
-    <string name="profile_group_connection_data">连接与数据</string>
+    <string name="profile_group_connection_data">数据与关于</string>
     <string name="profile_group_app_support">应用与支持</string>
     <string name="profile_summary_eink_on">墨水屏</string>
     <string name="profile_summary_volume_paging_on">音量键翻页开</string>
@@ -503,7 +503,7 @@
     <string name="bookshelf_cached_ratio_format">已缓存 %1$d/%2$d</string>
     <string name="bookshelf_cached_count_format">已缓存 %1$d 章</string>
     <string name="bookshelf_empty_shelf_title">本地书架还没有藏书</string>
-    <string name="bookshelf_empty_shelf_subtitle">可前往「最新」或「排行」探索轻小说，或登录账号同步云端书架</string>
+    <string name="bookshelf_empty_shelf_subtitle">点击下方按钮导入本地 .epub（含封面与插图）或 .txt 轻小说</string>
     <string name="bookshelf_empty_filter_title">没有符合当前筛选条件的书籍</string>
     <string name="bookshelf_clear_filter_action">重置筛选条件</string>
     <string name="bookshelf_batch_selected_count_format">已选 %1$d 本</string>

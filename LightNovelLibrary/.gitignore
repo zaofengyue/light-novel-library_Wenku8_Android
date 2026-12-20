@@ -17,3 +17,7 @@ alpha/
 playstore/
 !app-v2/src/playstore/
 
+
+# Signing keystores (never commit)
+*.jks
+*.keystore

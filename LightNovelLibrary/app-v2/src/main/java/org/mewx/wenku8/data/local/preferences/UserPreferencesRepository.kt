@@ -240,7 +240,7 @@ data class Wenku8UserPreferences(
     val appLanguage: Wenku8API.AppLanguage = Wenku8API.AppLanguage.SC,
     val themeMode: Wenku8ThemeMode = Wenku8ThemeMode.CLASSIC_BLUE,
     val einkModeEnabled: Boolean = false,
-    val defaultHomeDestination: DefaultHomeDestination = DefaultHomeDestination.LATEST,
+    val defaultHomeDestination: DefaultHomeDestination = DefaultHomeDestination.BOOKSHELF,
     val screenOrientationMode: AppScreenOrientationMode = AppScreenOrientationMode.AUTO,
     val bookshelfViewMode: BookshelfViewMode = BookshelfViewMode.GRID,
     val bookshelfSortMode: BookshelfSortMode = BookshelfSortMode.MANUAL_ORDER,

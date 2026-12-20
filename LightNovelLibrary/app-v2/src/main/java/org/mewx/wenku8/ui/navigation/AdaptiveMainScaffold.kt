@@ -493,10 +493,10 @@ fun AdaptiveMainScaffold(
     }
 
     var selectedDestination by rememberSaveable {
-        mutableStateOf(initialResolution.initialDestination)
+        mutableStateOf(TopLevelDestination.BOOKSHELF)
     }
     var showOfflineFallbackBanner by rememberSaveable {
-        mutableStateOf(initialResolution.triggeredOfflineFallbackToBookshelf)
+        mutableStateOf(false)
     }
     val sceneSaveableStateHolder = rememberSaveableStateHolder()
     val homeTabSaveableStateHolder = rememberSaveableStateHolder()
@@ -1415,7 +1415,10 @@ fun AdaptiveMainScaffold(
                                                 .testTag(MainScaffoldTestTags.COMPACT_SHORT_NAV_BAR)
                                                 .einkHairlineBorder(MaterialTheme.shapes.extraSmall),
                                         ) {
-                                            TopLevelDestination.entries.forEach { destination ->
+                                            listOf(
+                                                TopLevelDestination.BOOKSHELF,
+                                                TopLevelDestination.PROFILE,
+                                            ).forEach { destination ->
                                                 val isSelected = destination == selectedDestination
                                                 val labelText = stringResource(destination.labelResId)
                                                 ShortNavigationBarItem(
@@ -1584,7 +1587,10 @@ fun AdaptiveMainScaffold(
                                             .testTag(MainScaffoldTestTags.EXPANDED_WIDE_NAV_RAIL)
                                             .einkHairlineBorder(MaterialTheme.shapes.extraSmall),
                                     ) {
-                                        TopLevelDestination.entries.forEach { destination ->
+                                        listOf(
+                                            TopLevelDestination.BOOKSHELF,
+                                            TopLevelDestination.PROFILE,
+                                        ).forEach { destination ->
                                             val isSelected = destination == selectedDestination
                                             val labelText = stringResource(destination.labelResId)
                                             WideNavigationRailItem(

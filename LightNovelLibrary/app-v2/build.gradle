@@ -1,23 +1,11 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 apply plugin: 'com.android.application'
-apply plugin: 'com.google.gms.google-services'
-apply plugin: 'com.google.firebase.crashlytics'
 apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 apply plugin: 'org.jetbrains.kotlin.plugin.serialization'
 apply plugin: 'com.google.devtools.ksp'
 apply plugin: 'jacoco'
 
-// Automatically upload Crashlytics R8 mappings and NDK symbols on real local release builds
-// (both `defaultRelease` and `playstoreRelease`), while keeping CI, `api-stub`, debug builds,
-// and explicit offline builds (`-PskipCrashlyticsUpload=true`) completely upload-free.
-def isCiBuild = providers.environmentVariable('CI').map { it.equalsIgnoreCase('true') }.getOrElse(false) ||
-        providers.environmentVariable('GITHUB_ACTIONS').map { it.equalsIgnoreCase('true') }.getOrElse(false)
-def isPrivateApiAvailable = project(':api').projectDir.name != 'api-stub'
-def skipCrashlyticsUpload = providers.gradleProperty('skipCrashlyticsUpload')
-        .map { it.equalsIgnoreCase('true') }
-        .getOrElse(false)
-def enableReleaseCrashlyticsUpload = !isCiBuild && isPrivateApiAvailable && !skipCrashlyticsUpload
 def enableCoverage = providers.gradleProperty('enableCoverage')
         .map { it.equalsIgnoreCase('true') }
         .getOrElse(false)
@@ -87,10 +75,6 @@ android {
             enableUnitTestCoverage enableCoverage
             // Official Google demo AdMob App ID removed along with ad SDKs.
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            firebaseCrashlytics {
-                mappingFileUploadEnabled false
-                nativeSymbolUploadEnabled false
-            }
         }
         release {
             debuggable false
@@ -103,10 +87,6 @@ android {
                 // crash symbolication while still shipping stripped .so binaries inside the APK.
                 // ABI selection is handled by `splits.abi` above (cannot be combined with `abiFilters`).
                 debugSymbolLevel 'FULL'
-            }
-            firebaseCrashlytics {
-                mappingFileUploadEnabled enableReleaseCrashlyticsUpload
-                nativeSymbolUploadEnabled enableReleaseCrashlyticsUpload
             }
         }
     }
@@ -249,12 +229,6 @@ dependencies {
     // WorkManager for atomic background novel downloads (Phase 4)
     implementation 'androidx.work:work-runtime-ktx:2.12.0'
 
-    // Firebase Analytics, Crashlytics & Crashlytics NDK (managed by Firebase BoM).
-    implementation platform('com.google.firebase:firebase-bom:35.2.0')
-    implementation 'com.google.firebase:firebase-analytics'
-    implementation 'com.google.firebase:firebase-crashlytics'
-    implementation 'com.google.firebase:firebase-crashlytics-ndk'
-
     // Google Play In-App Updates (Flexible flow) strictly isolated to the `playstore` flavor
     // so non-Play builds stay GMS-update-free and Play builds never include external APK prompts.
     playstoreImplementation 'com.google.android.play:app-update:2.1.0'
@@ -308,15 +282,4 @@ tasks.register('jacocoDefaultDebugUnitTestReport', JacocoReport) {
     sourceDirectories.setFrom(files(['src/main/java', 'src/default/java']))
     executionData.setFrom(fileTree(dir: layout.buildDirectory,
             includes: ['outputs/unit_test_code_coverage/defaultDebugUnitTest/**/*.exec']))
-}
-
-if (enableReleaseCrashlyticsUpload) {
-    ['DefaultRelease', 'PlaystoreRelease'].each { variantName ->
-        def uploadSymbolsTaskName = "uploadCrashlyticsSymbolFile${variantName}"
-        ["assemble${variantName}", "bundle${variantName}"].each { packageTaskName ->
-            tasks.matching { it.name == packageTaskName }.configureEach {
-                finalizedBy(uploadSymbolsTaskName)
-            }
-        }
-    }
 }

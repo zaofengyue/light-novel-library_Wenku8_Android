@@ -1,23 +1,11 @@
 package org.mewx.wenku8.util
 
 import android.content.Context
-import android.os.Bundle
 import android.util.Log
-import com.google.firebase.analytics.FirebaseAnalytics
 
 /**
- * GMS-safe, GA4-compliant Firebase Analytics tracker for `:app-v2`.
- *
- * Preserves event & parameter continuity with `v1.30` (same Firebase project `wenku8-ba1a9`):
- * - `screen_view` (`screen_name`, `screen_class`)
- * - `view_item` (`item_id`, `item_name`, `from`)
- * - `search` (`search_term`, plus v2 `search_mode`)
- * - `daily_check_in` (`effective_click`, plus v2 `outcome`)
- * - `save_migration_path_selection` (`valid_path`)
- *
- * And adds structured GA4 tracking for `:app-v2` features (reader sessions, bookshelf actions,
- * offline downloads, reviews, backup/restore, and diagnostics) while enforcing GA4 length caps
- * and zero-PII hygiene.
+ * Local no-op analytics tracker (Firebase Analytics removed for pure local reader builds).
+ * Keeps public event/parameter constants and method signatures intact for caller compatibility.
  */
 object AnalyticsTracker {
     private const val TAG = "AnalyticsTracker"
@@ -25,11 +13,11 @@ object AnalyticsTracker {
     internal const val MAX_USER_PROPERTY_VALUE_LENGTH = 36
 
     object Events {
-        const val SCREEN_VIEW = FirebaseAnalytics.Event.SCREEN_VIEW
-        const val VIEW_ITEM = FirebaseAnalytics.Event.VIEW_ITEM
-        const val SEARCH = FirebaseAnalytics.Event.SEARCH
-        const val LOGIN = FirebaseAnalytics.Event.LOGIN
-        const val SHARE = FirebaseAnalytics.Event.SHARE
+        const val SCREEN_VIEW = "screen_view"
+        const val VIEW_ITEM = "view_item"
+        const val SEARCH = "search"
+        const val LOGIN = "login"
+        const val SHARE = "share"
 
         // Carried over from v1.30 for historical GA4 continuity
         const val DAILY_CHECK_IN = "daily_check_in"
@@ -53,13 +41,13 @@ object AnalyticsTracker {
     }
 
     object Params {
-        const val SCREEN_NAME = FirebaseAnalytics.Param.SCREEN_NAME
-        const val SCREEN_CLASS = FirebaseAnalytics.Param.SCREEN_CLASS
-        const val ITEM_ID = FirebaseAnalytics.Param.ITEM_ID
-        const val ITEM_NAME = FirebaseAnalytics.Param.ITEM_NAME
-        const val SEARCH_TERM = FirebaseAnalytics.Param.SEARCH_TERM
-        const val METHOD = FirebaseAnalytics.Param.METHOD
-        const val CONTENT_TYPE = FirebaseAnalytics.Param.CONTENT_TYPE
+        const val SCREEN_NAME = "screen_name"
+        const val SCREEN_CLASS = "screen_class"
+        const val ITEM_ID = "item_id"
+        const val ITEM_NAME = "item_name"
+        const val SEARCH_TERM = "search_term"
+        const val METHOD = "method"
+        const val CONTENT_TYPE = "content_type"
 
         const val FROM = "from"
         const val SEARCH_MODE = "search_mode"
@@ -101,39 +89,6 @@ object AnalyticsTracker {
         fun setUserProperty(name: String, value: String?)
     }
 
-    private class FirebaseAnalyticsBackend(
-        private val analytics: FirebaseAnalytics,
-    ) : Backend {
-        override fun logEvent(eventName: String, params: Map<String, Any>) {
-            runCatching {
-                val bundle = Bundle().apply {
-                    for ((key, value) in params) {
-                        when (value) {
-                            is String -> putString(key, value)
-                            is Int -> putLong(key, value.toLong())
-                            is Long -> putLong(key, value)
-                            is Double -> putDouble(key, value)
-                            is Float -> putDouble(key, value.toDouble())
-                            is Boolean -> putString(key, value.toString())
-                            else -> putString(key, value.toString())
-                        }
-                    }
-                }
-                analytics.logEvent(eventName, bundle)
-            }.onFailure { t ->
-                runCatching { Log.w(TAG, "Failed to log GA4 event '$eventName'", t) }
-            }
-        }
-
-        override fun setUserProperty(name: String, value: String?) {
-            runCatching {
-                analytics.setUserProperty(name, value)
-            }.onFailure { t ->
-                runCatching { Log.w(TAG, "Failed to set GA4 user property '$name'", t) }
-            }
-        }
-    }
-
     @Volatile
     private var resolvedBackend: Backend? = null
 
@@ -144,25 +99,12 @@ object AnalyticsTracker {
     private var testBackend: Backend? = null
 
     /**
-     * Initializes [FirebaseAnalytics] once when GMS is available on the device.
-     * Safe to call multiple times or from non-GMS / Robolectric environments.
+     * No-op initialization in pure local reader builds (Firebase Analytics removed).
      */
     fun initialize(context: Context) {
         if (isInitialized || testBackend != null) return
         synchronized(this) {
             if (isInitialized || testBackend != null) return
-            val appContext = context.applicationContext ?: context
-            if (GoogleServicesHelper.isGmsAvailable(appContext)) {
-                resolvedBackend = try {
-                    val instance: FirebaseAnalytics? = FirebaseAnalytics.getInstance(appContext)
-                    instance?.let(::FirebaseAnalyticsBackend)
-                } catch (t: Throwable) {
-                    runCatching { Log.w(TAG, "Firebase Analytics init failed", t) }
-                    null
-                }
-            } else {
-                runCatching { Log.d(TAG, "Skipping Firebase Analytics init: GMS not available") }
-            }
             isInitialized = true
         }
     }

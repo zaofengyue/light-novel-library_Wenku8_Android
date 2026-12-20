@@ -1,19 +1,10 @@
 package org.mewx.wenku8.util
 
 import android.util.Log
-import com.google.firebase.crashlytics.FirebaseCrashlytics
 import kotlinx.coroutines.CancellationException
 
 /**
- * Thin, thread-safe wrapper over [FirebaseCrashlytics] for non-fatal errors, breadcrumbs, and
- * curated custom keys (adapted from `v1.30`'s `CrashReporter`).
- *
- * Design guarantees:
- * 1. **Always safe without Firebase**: Under host-JVM unit tests, Robolectric, or devices where
- *    FirebaseApp did not initialize, every call degrades cleanly to logcat instead of throwing.
- * 2. **Logcat visibility preserved**: Breadcrumbs and non-fatal exceptions remain visible locally.
- * 3. **Zero PII**: Session state is recorded strictly as a boolean ([setLoggedIn]) — never as a
- *    username, email, or account identifier.
+ * Local logcat-only crash reporter (Firebase Crashlytics & NDK removed for pure local reader builds).
  */
 object CrashReporter {
     private const val TAG = "CrashReporter"
@@ -54,30 +45,6 @@ object CrashReporter {
         fun setCustomKey(key: String, value: Boolean)
     }
 
-    private class FirebaseCrashlyticsBackend(
-        private val crashlytics: FirebaseCrashlytics,
-    ) : Backend {
-        override fun log(message: String) {
-            runCatching { crashlytics.log(message) }
-        }
-
-        override fun recordException(throwable: Throwable) {
-            runCatching { crashlytics.recordException(throwable) }
-        }
-
-        override fun setCustomKey(key: String, value: String) {
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
-
-        override fun setCustomKey(key: String, value: Int) {
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
-
-        override fun setCustomKey(key: String, value: Boolean) {
-            runCatching { crashlytics.setCustomKey(key, value) }
-        }
-    }
-
     @Volatile
     private var resolvedBackend: Backend? = null
 
@@ -93,15 +60,7 @@ object CrashReporter {
             synchronized(this) {
                 testBackend?.let { return it }
                 if (!isResolved) {
-                    resolvedBackend = try {
-                        val instance: FirebaseCrashlytics? = FirebaseCrashlytics.getInstance()
-                        instance?.let(::FirebaseCrashlyticsBackend)
-                    } catch (t: Throwable) {
-                        runCatching {
-                            Log.w(TAG, "Crashlytics unavailable; reporting to logcat only", t)
-                        }
-                        null
-                    }
+                    resolvedBackend = null
                     isResolved = true
                 }
             }

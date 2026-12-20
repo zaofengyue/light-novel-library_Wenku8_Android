@@ -597,31 +597,33 @@ fun NovelDetailScreen(
                             displayAuthor.ifBlank { "-" },
                             aid,
                         )
-                        val shareLabel = stringResource(R.string.detail_action_share)
-                        TooltipIconButton(
-                            tooltipText = shareLabel,
-                            onClick = {
-                                org.mewx.wenku8.util.AnalyticsTracker.logShareNovel(aid)
-                                shareNovelExternally(context, shareMessage)
-                            },
-                            modifier = Modifier.testTag(NovelDetailTestTags.SHARE_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Share,
-                                contentDescription = shareLabel,
-                            )
-                        }
-                        val refreshLabel = stringResource(R.string.detail_action_refresh)
-                        TooltipIconButton(
-                            tooltipText = refreshLabel,
-                            onClick = triggerRefresh,
-                            enabled = !isRefreshing,
-                            modifier = Modifier.testTag(NovelDetailTestTags.REFRESH_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = refreshLabel,
-                            )
+                        if (!org.mewx.wenku8.data.repository.LocalBookImporter.isLocalAid(aid)) {
+                            val shareLabel = stringResource(R.string.detail_action_share)
+                            TooltipIconButton(
+                                tooltipText = shareLabel,
+                                onClick = {
+                                    org.mewx.wenku8.util.AnalyticsTracker.logShareNovel(aid)
+                                    shareNovelExternally(context, shareMessage)
+                                },
+                                modifier = Modifier.testTag(NovelDetailTestTags.SHARE_BUTTON),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = shareLabel,
+                                )
+                            }
+                            val refreshLabel = stringResource(R.string.detail_action_refresh)
+                            TooltipIconButton(
+                                tooltipText = refreshLabel,
+                                onClick = triggerRefresh,
+                                enabled = !isRefreshing,
+                                modifier = Modifier.testTag(NovelDetailTestTags.REFRESH_BUTTON),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = refreshLabel,
+                                )
+                            }
                         }
                     },
                 )
@@ -1785,8 +1787,9 @@ private fun NovelActionDeck(
         }
         val reviewsLabel = stringResource(R.string.detail_action_reviews)
 
+        val isLocalBook = org.mewx.wenku8.data.repository.LocalBookImporter.isLocalAid(snapshot.aid)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val useCompactStackedTiles = maxWidth < 348.dp || fontScale > 1.05f
+            val useCompactStackedTiles = !isLocalBook && (maxWidth < 348.dp || fontScale > 1.05f)
 
             if (useCompactStackedTiles) {
                 Row(
@@ -1870,46 +1873,48 @@ private fun NovelActionDeck(
                         }
                     }
 
-                    OutlinedButton(
-                        onClick = onOpenDownloader,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag(NovelDetailTestTags.DOWNLOAD_OPEN_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = downloadIcon,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = downloadLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    if (!isLocalBook) {
+                        OutlinedButton(
+                            onClick = onOpenDownloader,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag(NovelDetailTestTags.DOWNLOAD_OPEN_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = downloadIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = downloadLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
 
-                    OutlinedButton(
-                        onClick = onOpenReviews,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .minimumInteractiveComponentSize()
-                            .testTag(NovelDetailTestTags.REVIEWS_OPEN_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Chat,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = reviewsLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        OutlinedButton(
+                            onClick = onOpenReviews,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag(NovelDetailTestTags.REVIEWS_OPEN_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Chat,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = reviewsLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

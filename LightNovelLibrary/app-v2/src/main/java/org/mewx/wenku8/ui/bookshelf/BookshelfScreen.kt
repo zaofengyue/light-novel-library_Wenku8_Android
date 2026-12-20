@@ -1005,21 +1005,6 @@ private fun BookshelfSearchBarRow(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(4.dp))
-            FilledTonalButton(
-                onClick = onOpenOnlineSearch,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag(BookshelfTestTags.ONLINE_SEARCH_TRIGGER),
-            ) {
-                Text(
-                    text = stringResource(R.string.bookshelf_online_search_button),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
         }
     }
 }
@@ -1062,116 +1047,23 @@ private fun BookshelfHeaderSection(
                 modifier = Modifier.weight(1f),
             )
 
-            Box {
-                val cloudSyncLabel = stringResource(R.string.bookshelf_cloud_sync_action)
-                val moreSyncOptionsLabel = stringResource(R.string.bookshelf_more_sync_options)
-                SplitButtonLayout(
-                    leadingButton = {
-                        SplitButtonDefaults.TonalLeadingButton(
-                            onClick = onCloudSyncClick,
-                            enabled = !isShelfTaskRunning,
-                            modifier = Modifier.testTag(BookshelfTestTags.CLOUD_SYNC_BUTTON),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudSync,
-                                contentDescription = null,
-                                modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = cloudSyncLabel,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    },
-                    trailingButton = {
-                        ActionTooltipBox(tooltipText = moreSyncOptionsLabel) {
-                            SplitButtonDefaults.TonalTrailingButton(
-                                checked = showSmartUpdateMenu,
-                                onCheckedChange = { nextExpanded ->
-                                    if (!isShelfTaskRunning) {
-                                        onShowSmartUpdateMenuChange(nextExpanded)
-                                    }
-                                },
-                                enabled = !isShelfTaskRunning,
-                                modifier = Modifier.testTag(BookshelfTestTags.SMART_UPDATE_TRAILING_BUTTON),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ExpandMore,
-                                    contentDescription = moreSyncOptionsLabel,
-                                    modifier = Modifier.size(SplitButtonDefaults.TrailingIconSize),
-                                )
-                            }
-                        }
-                    },
+            FilledTonalButton(
+                onClick = onImportLocalBookClick,
+                enabled = !isShelfTaskRunning,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_MENU_ITEM),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.FileOpen,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
-
-                DropdownMenu(
-                    expanded = showSmartUpdateMenu && !isShelfTaskRunning,
-                    onDismissRequest = { onShowSmartUpdateMenuChange(false) },
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = stringResource(R.string.bookshelf_smart_update_action),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Text(
-                                    text = stringResource(R.string.bookshelf_smart_update_menu_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Outlined.SystemUpdateAlt, contentDescription = null)
-                        },
-                        enabled = totalShelfCount > 0 && !isShelfTaskRunning,
-                        onClick = {
-                            onShowSmartUpdateMenuChange(false)
-                            onSmartUpdateAllClick()
-                        },
-                        modifier = Modifier.testTag(BookshelfTestTags.SMART_UPDATE_MENU_ITEM),
-                    )
-                    DropdownMenuItem(
-                        text = { Text(text = stringResource(R.string.bookshelf_force_sync_menu)) },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Outlined.CloudSync, contentDescription = null)
-                        },
-                        enabled = !isShelfTaskRunning,
-                        onClick = {
-                            onShowSmartUpdateMenuChange(false)
-                            onForceRefreshCloudClick()
-                        },
-                        modifier = Modifier.testTag(BookshelfTestTags.FORCE_CLOUD_SYNC_MENU_ITEM),
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = stringResource(R.string.bookshelf_import_local_action),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                                Text(
-                                    text = stringResource(R.string.bookshelf_import_local_menu_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Outlined.FileOpen, contentDescription = null)
-                        },
-                        enabled = !isShelfTaskRunning,
-                        onClick = {
-                            onShowSmartUpdateMenuChange(false)
-                            onImportLocalBookClick()
-                        },
-                        modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_MENU_ITEM),
-                    )
-                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.bookshelf_import_local_action),
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
 
@@ -2451,39 +2343,6 @@ private fun EmptyBookshelfCard(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.bookshelf_import_local_action),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onCloudSyncClick,
-                    enabled = !isSyncOrUpdateRunning,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudSync,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.bookshelf_cloud_sync_action),
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onOpenOnlineSearch,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.bookshelf_online_search_button),
                         maxLines = 1,
                         softWrap = false,
                     )
