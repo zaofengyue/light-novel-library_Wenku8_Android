@@ -713,7 +713,9 @@ class BookshelfRepository(
                 val otherAccountSyncedAids = ledgerDao.getAidsSyncedWithOtherAccounts(accountKey).toHashSet()
 
                 val pushCandidates = latestLocalShelf.filter { localNovel ->
-                    if (localNovel.aid in cloudAidSet) {
+                    if (LocalBookImporter.isLocalAid(localNovel.aid)) {
+                        false
+                    } else if (localNovel.aid in cloudAidSet) {
                         false
                     } else {
                         when (latestAccountLedger[localNovel.aid]?.syncState) {
@@ -1162,6 +1164,7 @@ class BookshelfRepository(
         val importer = LocalBookImporter(
             database = database,
             storageRootProvider = { appContext?.filesDir ?: assetRootsProvider().firstOrNull() },
+            cacheRootProvider = cacheRootProvider,
             wallClockMs = wallClockMs,
             ioDispatcher = ioDispatcher,
         )
@@ -1169,7 +1172,7 @@ class BookshelfRepository(
     }
 
     suspend fun clearCachedChaptersForNovels(aids: List<Int>) = withContext(ioDispatcher) {
-        val targetAids = aids.distinct().filter { it > 0 }
+        val targetAids = aids.distinct().filter { it > 0 && !LocalBookImporter.isLocalAid(it) }
         if (targetAids.isEmpty()) return@withContext
         val cids = database.chapterContentDao().getCachedChapterIdsForNovels(targetAids)
         if (cids.isEmpty()) return@withContext

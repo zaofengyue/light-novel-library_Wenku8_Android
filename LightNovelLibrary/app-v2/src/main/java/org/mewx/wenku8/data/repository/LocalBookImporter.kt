@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.mewx.wenku8.data.local.db.Wenku8Database
@@ -23,8 +25,6 @@ import org.w3c.dom.Document
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import org.xml.sax.InputSource
-import java.io.BufferedInputStream
-import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -35,7 +35,9 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.Locale
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -79,10 +81,15 @@ enum class LocalBookFormat {
  * - 6-mode Reader engine, Typography Studio, TTS, Search, Bookmarks
  * - Artbook Illustration Lightbox (for EPUB embedded illustrations)
  * - `.wk8backup.zip` backups and Deep Cache Clean
+ *
+ * Streams `.epub` archives through a temporary file + [ZipFile] on demand and writes cover /
+ * illustration files outside SQLite write transactions to keep heap usage low and avoid blocking
+ * concurrent Room writes.
  */
 class LocalBookImporter(
     private val database: Wenku8Database,
     private val storageRootProvider: () -> File?,
+    private val cacheRootProvider: () -> File? = { null },
     private val wallClockMs: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -95,11 +102,17 @@ class LocalBookImporter(
         const val IMAGE_MARKER: String = "<!--image-->"
 
         private const val MAX_EPUB_ENTRIES: Int = 20_000
-        private const val MAX_EPUB_TOTAL_BYTES: Long = 512L * 1024L * 1024L
-        private const val MAX_SINGLE_FILE_BYTES: Int = 64 * 1024 * 1024
+        private const val MAX_EPUB_FILE_BYTES: Long = 256L * 1024L * 1024L
+        private const val MAX_EPUB_TOTAL_EXTRACTED_BYTES: Long = 512L * 1024L * 1024L
+        private const val MAX_SINGLE_ENTRY_BYTES: Int = 32 * 1024 * 1024
+        private const val MAX_TXT_FILE_BYTES: Int = 64 * 1024 * 1024
         private const val TXT_FALLBACK_CHUNK_CHARS: Int = 20_000
         private const val MAX_HEADING_LENGTH: Int = 64
         private const val READ_BUFFER_BYTES: Int = 16 * 1024
+
+        // Serializes local ID allocation + image writes so concurrent imports never collide on
+        // aid/vid/cid while keeping all disk I/O outside SQLite write transactions.
+        private val importMutex = Mutex()
 
         fun isLocalAid(aid: Int): Boolean = aid >= LOCAL_AID_BASE
 
@@ -140,11 +153,10 @@ class LocalBookImporter(
 
         private val ZIP_MAGIC = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
 
-        /**
-         * Reads a document [Uri] selected via SAF (`ACTION_OPEN_DOCUMENT`), infers its format
-         * (`.epub` or `.txt`), parses it, writes any images to permanent offline storage, and
-         * commits it atomically into Room.
-         */
+        private val SUPPORTED_IMAGE_EXTENSIONS = setOf(
+            "jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "heic",
+        )
+
         fun queryDisplayName(contentResolver: ContentResolver, uri: Uri): String? {
             return runCatching {
                 contentResolver.query(
@@ -170,6 +182,25 @@ class LocalBookImporter(
             return if (dot > 0) base.substring(0, dot).trim() else base
         }
 
+        internal fun resolveFormat(fileName: String, leadingBytes: ByteArray): LocalBookFormat? {
+            val base = fileName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase(Locale.ROOT)
+            val ext = base.substringAfterLast('.', missingDelimiterValue = "")
+            val hasZipMagic = leadingBytes.size >= 4 &&
+                leadingBytes[0] == ZIP_MAGIC[0] &&
+                leadingBytes[1] == ZIP_MAGIC[1] &&
+                leadingBytes[2] == ZIP_MAGIC[2] &&
+                leadingBytes[3] == ZIP_MAGIC[3]
+
+            return when {
+                ext == "epub" -> LocalBookFormat.EPUB
+                ext == "txt" -> LocalBookFormat.TXT
+                // Only fall back to ZIP magic sniffing when there is no explicit non-EPUB extension
+                // so .zip / .docx / .wk8backup.zip report UNSUPPORTED_FORMAT cleanly.
+                ext.isEmpty() && hasZipMagic -> LocalBookFormat.EPUB
+                else -> null
+            }
+        }
+
         internal fun extractTitleAndAuthorFromFileName(rawName: String): Pair<String, String> {
             val cleaned = stripExtension(rawName)
                 .replace(Regex("""^[《「【\[]\s*([^》」】\]]+)\s*[》」】\]]$"""), "$1")
@@ -190,7 +221,6 @@ class LocalBookImporter(
 
         internal fun decodeTextBytes(bytes: ByteArray): String {
             if (bytes.isEmpty()) return ""
-            // Check explicit BOMs first.
             if (bytes.size >= 3 &&
                 bytes[0] == 0xEF.toByte() &&
                 bytes[1] == 0xBB.toByte() &&
@@ -211,7 +241,6 @@ class LocalBookImporter(
                 return String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
             }
 
-            // Try strict UTF-8 decoding first; fall back to GB18030 for legacy Chinese TXT files.
             val utf8Decoder = StandardCharsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
@@ -303,7 +332,6 @@ class LocalBookImporter(
             }
             flushVolume()
 
-            // If no headings were detected, split long text into ~20k-char sections so the reader stays snappy.
             val finalVolumes = if (!sawAnyHeading) {
                 val joined = rawLines.map { it.trim().trim('\u3000') }
                     .filter { it.isNotEmpty() }
@@ -358,230 +386,246 @@ class LocalBookImporter(
                 title = titleFromName,
                 author = authorFromName,
                 description = firstPreview,
-                coverBytes = null,
+                coverRef = null,
                 volumes = finalVolumes,
-                embeddedImages = emptyMap(),
+                referencedImageRefs = emptyList(),
                 format = LocalBookFormat.TXT,
             )
         }
 
-        internal suspend fun parseEpubBook(
-            inputStream: InputStream,
+        /**
+         * Parses an `.epub` directly from a [File] using [ZipFile] on-demand entry reads so only
+         * one chapter or image entry is held in memory at a time.
+         */
+        internal suspend fun parseEpubFile(
+            epubFile: File,
             fileName: String,
+            imageSink: (suspend (refPath: String, bytes: ByteArray, isCover: Boolean) -> Unit)? = null,
         ): ParsedLocalBook {
-            val entries = readEpubEntriesSafely(inputStream)
             val fallbackTitle = extractTitleAndAuthorFromFileName(fileName).first
+            ZipFile(epubFile).use { zip ->
+                val index = indexZipEntriesSafely(zip)
+                var totalReadBytes = 0L
 
-            val containerXml = entries["META-INF/container.xml"]
-                ?.let { decodeTextBytes(it) }
-                ?: throw IllegalArgumentException("Missing META-INF/container.xml")
-            val opfPath = parseOpfPath(containerXml)
-                ?: throw IllegalArgumentException("Missing rootfile full-path in container.xml")
-            val opfDir = parentDirOf(opfPath)
-            val opfBytes = entries[opfPath] ?: findEntryCaseInsensitive(entries, opfPath)
-                ?: throw IllegalArgumentException("Missing OPF package at $opfPath")
-            val opfDoc = parseXmlSafely(decodeTextBytes(opfBytes))
-
-            val metadata = extractOpfMetadata(opfDoc)
-            val manifest = extractOpfManifest(opfDoc, opfDir)
-            val spineIds = extractOpfSpine(opfDoc)
-
-            // Resolve TOC titles (NCX preferred, then EPUB 3 nav).
-            val ncxItem = manifest.values.firstOrNull {
-                it.mediaType.equals("application/x-dtbncx+xml", ignoreCase = true) ||
-                    it.path.endsWith(".ncx", ignoreCase = true)
-            }
-            val navItem = manifest.values.firstOrNull {
-                it.properties.split(' ').any { prop -> prop.equals("nav", ignoreCase = true) }
-            }
-            val titleByPath = mutableMapOf<String, String>()
-            val volumeGroupsFromNcx = mutableListOf<Pair<String, List<String>>>()
-
-            if (ncxItem != null) {
-                val ncxBytes = findEntryBytes(entries, ncxItem.path)
-                if (ncxBytes != null) {
-                    val ncxDir = parentDirOf(ncxItem.path)
-                    parseNcxToc(decodeTextBytes(ncxBytes), ncxDir, titleByPath, volumeGroupsFromNcx)
-                }
-            }
-            if (titleByPath.isEmpty() && navItem != null) {
-                val navBytes = findEntryBytes(entries, navItem.path)
-                if (navBytes != null) {
-                    val navDir = parentDirOf(navItem.path)
-                    parseNavToc(decodeTextBytes(navBytes), navDir, titleByPath)
-                }
-            }
-
-            // Locate cover image bytes (EPUB 3 cover-image -> meta[name=cover] -> manifest id contains "cover").
-            val coverManifestItem = manifest.values.firstOrNull {
-                it.properties.split(' ').any { prop -> prop.equals("cover-image", ignoreCase = true) }
-            } ?: metadata.coverId?.let { manifest[it] }
-                ?: manifest.values.firstOrNull {
-                    it.mediaType.startsWith("image/", ignoreCase = true) &&
-                        it.id.contains("cover", ignoreCase = true)
-                }
-            val coverBytes = coverManifestItem?.let { findEntryBytes(entries, it.path) }
-                ?.takeIf { WenkuImageValidator.hasValidImageStructure(it) }
-
-            // Collect ordered spine chapters and referenced images.
-            val embeddedImages = LinkedHashMap<String, ByteArray>()
-            val spineChaptersByPath = LinkedHashMap<String, ParsedLocalChapter>()
-            val orderedSpinePaths = mutableListOf<String>()
-
-            for (idref in spineIds) {
-                currentCoroutineContext().ensureActive()
-                val item = manifest[idref] ?: continue
-                if (!item.mediaType.contains("html", ignoreCase = true) &&
-                    !item.mediaType.contains("xml", ignoreCase = true)
-                ) {
-                    continue
-                }
-                val xhtmlBytes = findEntryBytes(entries, item.path) ?: continue
-                val xhtml = decodeTextBytes(xhtmlBytes)
-                val chapterDir = parentDirOf(item.path)
-                val blocks = extractXhtmlBlocks(xhtml)
-
-                val bodyBuilder = StringBuilder()
-                val imageRefs = mutableListOf<String>()
-                var textCharCount = 0
-
-                for (block in blocks) {
-                    when (block) {
-                        is XhtmlBlock.Text -> {
-                            val line = block.value.trim()
-                            if (line.isNotEmpty()) {
-                                if (bodyBuilder.isNotEmpty()) bodyBuilder.append('\n')
-                                bodyBuilder.append(line)
-                                textCharCount += line.length
-                            }
-                        }
-
-                        is XhtmlBlock.Image -> {
-                            val resolvedPath = resolveRelativePath(chapterDir, block.rawSrc)
-                            val imgBytes = findEntryBytes(entries, resolvedPath) ?: continue
-                            if (!WenkuImageValidator.hasValidImageStructure(imgBytes)) continue
-                            embeddedImages.putIfAbsent(resolvedPath, imgBytes)
-                            imageRefs.add(resolvedPath)
-                            if (bodyBuilder.isNotEmpty()) bodyBuilder.append('\n')
-                            bodyBuilder.append(IMAGE_MARKER).append(resolvedPath).append(IMAGE_MARKER)
-                        }
-                    }
-                }
-
-                if (textCharCount == 0 && imageRefs.isEmpty()) continue
-
-                val resolvedTitle = titleByPath[item.path]
-                    ?: extractHtmlTitle(xhtml)
-                    ?: "第 ${orderedSpinePaths.size + 1} 章"
-                val isIllusChapter = (imageRefs.isNotEmpty() && textCharCount <= 40) ||
-                    ChapterEntity.isIllustrationChapterTitle(resolvedTitle)
-                val content = if (bodyBuilder.isNotEmpty()) {
-                    bodyBuilder.toString()
-                } else {
-                    resolvedTitle
-                }
-
-                orderedSpinePaths.add(item.path)
-                spineChaptersByPath[item.path] = ParsedLocalChapter(
-                    title = resolvedTitle.trim().ifEmpty { "第 ${orderedSpinePaths.size} 章" },
-                    content = content,
-                    imageRefs = imageRefs,
-                    isIllustration = isIllusChapter,
-                )
-            }
-
-            // Build volume list preserving nested NCX structure when available.
-            val volumes = if (volumeGroupsFromNcx.any { it.second.size > 1 }) {
-                val consumed = mutableSetOf<String>()
-                val built = mutableListOf<ParsedLocalVolume>()
-                for ((volTitle, paths) in volumeGroupsFromNcx) {
-                    val chList = paths.distinct().mapNotNull { path ->
-                        if (consumed.add(path)) spineChaptersByPath[path] else null
-                    }
-                    if (chList.isNotEmpty()) {
-                        built.add(ParsedLocalVolume(title = volTitle.ifBlank { "正文" }, chapters = chList))
-                    }
-                }
-                val leftover = orderedSpinePaths.filter { it !in consumed }.mapNotNull { spineChaptersByPath[it] }
-                if (leftover.isNotEmpty()) {
-                    built.add(ParsedLocalVolume(title = if (built.isEmpty()) "正文" else "其他章节", chapters = leftover))
-                }
-                built
-            } else if (orderedSpinePaths.isNotEmpty()) {
-                listOf(
-                    ParsedLocalVolume(
-                        title = "正文",
-                        chapters = orderedSpinePaths.mapNotNull { spineChaptersByPath[it] },
-                    ),
-                )
-            } else {
-                emptyList()
-            }
-
-            return ParsedLocalBook(
-                title = metadata.title?.ifBlank { null } ?: fallbackTitle,
-                author = metadata.author.orEmpty(),
-                description = metadata.description?.let { stripTagsSimple(it).trim() }.orEmpty(),
-                coverBytes = coverBytes ?: embeddedImages.values.firstOrNull(),
-                volumes = volumes,
-                embeddedImages = embeddedImages,
-                format = LocalBookFormat.EPUB,
-            )
-        }
-
-        private suspend fun readEpubEntriesSafely(inputStream: InputStream): Map<String, ByteArray> {
-            val result = LinkedHashMap<String, ByteArray>()
-            val buffer = ByteArray(READ_BUFFER_BYTES)
-            var totalBytes = 0L
-            var entryCount = 0
-
-            ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val entry = zipIn.nextEntry ?: break
-                    entryCount += 1
-                    if (entryCount > MAX_EPUB_ENTRIES) {
-                        throw SecurityException("EPUB contains too many entries (>$MAX_EPUB_ENTRIES)")
-                    }
-                    val normalized = normalizeArchivePath(entry.name)
-                    if (normalized.isEmpty() || entry.isDirectory) {
-                        zipIn.closeEntry()
-                        continue
-                    }
-
-                    // Keep only container, OPF, NCX, HTML/XHTML, and images in memory to stay lean.
-                    val lower = normalized.lowercase(Locale.ROOT)
-                    val shouldKeep = lower == "meta-inf/container.xml" ||
-                        lower.endsWith(".opf") ||
-                        lower.endsWith(".ncx") ||
-                        lower.endsWith(".xhtml") ||
-                        lower.endsWith(".html") ||
-                        lower.endsWith(".htm") ||
-                        lower.endsWith(".xml") ||
-                        lower.endsWith(".jpg") ||
-                        lower.endsWith(".jpeg") ||
-                        lower.endsWith(".png") ||
-                        lower.endsWith(".webp") ||
-                        lower.endsWith(".gif")
-
-                    if (shouldKeep) {
+                fun readEntryBounded(path: String): ByteArray? {
+                    val entry = findZipEntry(index, path) ?: return null
+                    zip.getInputStream(entry).use { stream ->
                         val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(READ_BUFFER_BYTES)
+                        var entryRead = 0
                         while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val read = zipIn.read(buffer)
+                            val read = stream.read(buffer)
                             if (read == -1) break
-                            totalBytes += read
-                            if (totalBytes > MAX_EPUB_TOTAL_BYTES) {
-                                throw SecurityException("EPUB extracted size exceeded $MAX_EPUB_TOTAL_BYTES bytes")
+                            entryRead += read
+                            totalReadBytes += read
+                            if (entryRead > MAX_SINGLE_ENTRY_BYTES) {
+                                throw SecurityException("EPUB entry exceeded $MAX_SINGLE_ENTRY_BYTES bytes: $path")
+                            }
+                            if (totalReadBytes > MAX_EPUB_TOTAL_EXTRACTED_BYTES) {
+                                throw SecurityException("EPUB extracted size exceeded $MAX_EPUB_TOTAL_EXTRACTED_BYTES bytes")
                             }
                             out.write(buffer, 0, read)
                         }
-                        result[normalized] = out.toByteArray()
+                        return out.toByteArray()
                     }
-                    zipIn.closeEntry()
                 }
+
+                val containerXml = readEntryBounded("META-INF/container.xml")
+                    ?.let(::decodeTextBytes)
+                    ?: throw IllegalArgumentException("Missing META-INF/container.xml")
+                val opfPath = parseOpfPath(containerXml)
+                    ?: throw IllegalArgumentException("Missing rootfile full-path in container.xml")
+                val opfDir = parentDirOf(opfPath)
+                val opfBytes = readEntryBounded(opfPath)
+                    ?: throw IllegalArgumentException("Missing OPF package at $opfPath")
+                val opfDoc = parseXmlSafely(decodeTextBytes(opfBytes))
+
+                val metadata = extractOpfMetadata(opfDoc)
+                val manifest = extractOpfManifest(opfDoc, opfDir)
+                val spineIds = extractOpfSpine(opfDoc)
+
+                val ncxItem = manifest.values.firstOrNull {
+                    it.mediaType.equals("application/x-dtbncx+xml", ignoreCase = true) ||
+                        it.path.endsWith(".ncx", ignoreCase = true)
+                }
+                val navItem = manifest.values.firstOrNull {
+                    it.properties.split(' ').any { prop -> prop.equals("nav", ignoreCase = true) }
+                }
+                val titleByPath = mutableMapOf<String, String>()
+                val volumeGroupsFromNcx = mutableListOf<Pair<String, List<String>>>()
+
+                if (ncxItem != null) {
+                    val ncxBytes = readEntryBounded(ncxItem.path)
+                    if (ncxBytes != null) {
+                        parseNcxToc(decodeTextBytes(ncxBytes), parentDirOf(ncxItem.path), titleByPath, volumeGroupsFromNcx)
+                    }
+                }
+                if (titleByPath.isEmpty() && navItem != null) {
+                    val navBytes = readEntryBounded(navItem.path)
+                    if (navBytes != null) {
+                        parseNavToc(decodeTextBytes(navBytes), parentDirOf(navItem.path), titleByPath)
+                    }
+                }
+
+                val coverManifestItem = manifest.values.firstOrNull {
+                    it.properties.split(' ').any { prop -> prop.equals("cover-image", ignoreCase = true) }
+                } ?: metadata.coverId?.let { manifest[it] }
+                    ?: manifest.values.firstOrNull {
+                        it.mediaType.startsWith("image/", ignoreCase = true) &&
+                            it.id.contains("cover", ignoreCase = true)
+                    }
+
+                var resolvedCoverRef: String? = null
+                if (coverManifestItem != null) {
+                    val coverBytes = readEntryBounded(coverManifestItem.path)
+                    if (coverBytes != null && WenkuImageValidator.hasValidImageStructure(coverBytes)) {
+                        resolvedCoverRef = coverManifestItem.path
+                        imageSink?.invoke(coverManifestItem.path, coverBytes, true)
+                    }
+                }
+
+                val extractedImageRefs = LinkedHashSet<String>()
+                val spineChaptersByPath = LinkedHashMap<String, ParsedLocalChapter>()
+                val orderedSpinePaths = mutableListOf<String>()
+
+                for (idref in spineIds) {
+                    currentCoroutineContext().ensureActive()
+                    val item = manifest[idref] ?: continue
+                    if (!item.mediaType.contains("html", ignoreCase = true) &&
+                        !item.mediaType.contains("xml", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+                    val xhtmlBytes = readEntryBounded(item.path) ?: continue
+                    val xhtml = decodeTextBytes(xhtmlBytes)
+                    val chapterDir = parentDirOf(item.path)
+                    val blocks = extractXhtmlBlocks(xhtml)
+
+                    val bodyBuilder = StringBuilder()
+                    val imageRefs = mutableListOf<String>()
+                    var textCharCount = 0
+
+                    for (block in blocks) {
+                        when (block) {
+                            is XhtmlBlock.Text -> {
+                                val line = block.value.trim()
+                                if (line.isNotEmpty()) {
+                                    if (bodyBuilder.isNotEmpty()) bodyBuilder.append('\n')
+                                    bodyBuilder.append(line)
+                                    textCharCount += line.length
+                                }
+                            }
+
+                            is XhtmlBlock.Image -> {
+                                val resolvedPath = resolveRelativePath(chapterDir, block.rawSrc)
+                                val entry = findZipEntry(index, resolvedPath) ?: continue
+                                val ext = entry.name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                                if (ext.isNotEmpty() && ext !in SUPPORTED_IMAGE_EXTENSIONS &&
+                                    !manifest.values.any { it.path.equals(resolvedPath, ignoreCase = true) && it.mediaType.startsWith("image/", ignoreCase = true) }
+                                ) {
+                                    continue
+                                }
+                                if (resolvedPath !in extractedImageRefs) {
+                                    val imgBytes = readEntryBounded(resolvedPath) ?: continue
+                                    if (!WenkuImageValidator.hasValidImageStructure(imgBytes)) continue
+                                    extractedImageRefs.add(resolvedPath)
+                                    imageSink?.invoke(resolvedPath, imgBytes, false)
+                                    if (resolvedCoverRef == null) {
+                                        resolvedCoverRef = resolvedPath
+                                        imageSink?.invoke(resolvedPath, imgBytes, true)
+                                    }
+                                }
+                                imageRefs.add(resolvedPath)
+                                if (bodyBuilder.isNotEmpty()) bodyBuilder.append('\n')
+                                bodyBuilder.append(IMAGE_MARKER).append(resolvedPath).append(IMAGE_MARKER)
+                            }
+                        }
+                    }
+
+                    if (textCharCount == 0 && imageRefs.isEmpty()) continue
+
+                    val resolvedTitle = titleByPath[item.path]
+                        ?: extractHtmlTitle(xhtml)
+                        ?: "第 ${orderedSpinePaths.size + 1} 章"
+                    val isIllusChapter = (imageRefs.isNotEmpty() && textCharCount <= 40) ||
+                        ChapterEntity.isIllustrationChapterTitle(resolvedTitle)
+                    val content = if (bodyBuilder.isNotEmpty()) {
+                        bodyBuilder.toString()
+                    } else {
+                        resolvedTitle
+                    }
+
+                    orderedSpinePaths.add(item.path)
+                    spineChaptersByPath[item.path] = ParsedLocalChapter(
+                        title = resolvedTitle.trim().ifEmpty { "第 ${orderedSpinePaths.size} 章" },
+                        content = content,
+                        imageRefs = imageRefs,
+                        isIllustration = isIllusChapter,
+                    )
+                }
+
+                val volumes = if (volumeGroupsFromNcx.any { it.second.size > 1 }) {
+                    val consumed = mutableSetOf<String>()
+                    val built = mutableListOf<ParsedLocalVolume>()
+                    for ((volTitle, paths) in volumeGroupsFromNcx) {
+                        val chList = paths.distinct().mapNotNull { path ->
+                            if (consumed.add(path)) spineChaptersByPath[path] else null
+                        }
+                        if (chList.isNotEmpty()) {
+                            built.add(ParsedLocalVolume(title = volTitle.ifBlank { "正文" }, chapters = chList))
+                        }
+                    }
+                    val leftover = orderedSpinePaths.filter { it !in consumed }.mapNotNull { spineChaptersByPath[it] }
+                    if (leftover.isNotEmpty()) {
+                        built.add(ParsedLocalVolume(title = if (built.isEmpty()) "正文" else "其他章节", chapters = leftover))
+                    }
+                    built
+                } else if (orderedSpinePaths.isNotEmpty()) {
+                    listOf(
+                        ParsedLocalVolume(
+                            title = "正文",
+                            chapters = orderedSpinePaths.mapNotNull { spineChaptersByPath[it] },
+                        ),
+                    )
+                } else {
+                    emptyList()
+                }
+
+                return ParsedLocalBook(
+                    title = metadata.title?.ifBlank { null } ?: fallbackTitle,
+                    author = metadata.author.orEmpty(),
+                    description = metadata.description?.let { stripTagsSimple(it).trim() }.orEmpty(),
+                    coverRef = resolvedCoverRef,
+                    volumes = volumes,
+                    referencedImageRefs = extractedImageRefs.toList(),
+                    format = LocalBookFormat.EPUB,
+                )
             }
-            return result
+        }
+
+        private fun indexZipEntriesSafely(zip: ZipFile): ZipEntryIndex {
+            val exact = LinkedHashMap<String, ZipEntry>()
+            val lower = LinkedHashMap<String, ZipEntry>()
+            var count = 0
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val entry = entries.nextElement()
+                count += 1
+                if (count > MAX_EPUB_ENTRIES) {
+                    throw SecurityException("EPUB contains too many entries (>$MAX_EPUB_ENTRIES)")
+                }
+                if (entry.isDirectory) continue
+                val normalized = normalizeArchivePath(entry.name)
+                if (normalized.isEmpty()) continue
+                exact[normalized] = entry
+                lower.putIfAbsent(normalized.lowercase(Locale.ROOT), entry)
+            }
+            return ZipEntryIndex(exact, lower)
+        }
+
+        private fun findZipEntry(index: ZipEntryIndex, path: String): ZipEntry? {
+            val normalized = normalizeArchivePath(path)
+            return index.exact[normalized] ?: index.lower[normalized.lowercase(Locale.ROOT)]
         }
 
         private fun normalizeArchivePath(rawPath: String): String {
@@ -616,18 +660,11 @@ class LocalBookImporter(
             return normalizeArchivePath(combined)
         }
 
-        private fun findEntryCaseInsensitive(entries: Map<String, ByteArray>, path: String): ByteArray? {
-            return entries.entries.firstOrNull { it.key.equals(path, ignoreCase = true) }?.value
-        }
-
-        private fun findEntryBytes(entries: Map<String, ByteArray>, path: String): ByteArray? {
-            return entries[path] ?: findEntryCaseInsensitive(entries, path)
-        }
-
         private fun parseXmlSafely(xml: String): Document {
             val factory = DocumentBuilderFactory.newInstance().apply {
                 isNamespaceAware = true
                 isExpandEntityReferences = false
+                runCatching { setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true) }
                 runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
                 runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
                 runCatching { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
@@ -858,7 +895,19 @@ class LocalBookImporter(
                         lower.startsWith("</h") ||
                         lower.startsWith("<h") ||
                         lower.startsWith("</li") ||
-                        lower.startsWith("<li") -> {
+                        lower.startsWith("<li") ||
+                        lower.startsWith("</tr") ||
+                        lower.startsWith("<tr") ||
+                        lower.startsWith("</blockquote") ||
+                        lower.startsWith("<blockquote") ||
+                        lower.startsWith("</section") ||
+                        lower.startsWith("<section") ||
+                        lower.startsWith("</article") ||
+                        lower.startsWith("<article") ||
+                        lower.startsWith("</header") ||
+                        lower.startsWith("<header") ||
+                        lower.startsWith("</footer") ||
+                        lower.startsWith("<footer") -> {
                         flushText()
                     }
                 }
@@ -906,7 +955,6 @@ class LocalBookImporter(
                     m.value
                 }
             }
-            // Decode &amp; last so double-encoded sequences stay accurate.
             return s.replace("&amp;", "&")
         }
 
@@ -916,6 +964,9 @@ class LocalBookImporter(
                 ext == "png" -> "png"
                 ext == "webp" -> "webp"
                 ext == "gif" -> "gif"
+                ext == "avif" -> "avif"
+                ext == "bmp" -> "bmp"
+                ext == "heic" -> "heic"
                 ext == "jpg" || ext == "jpeg" -> "jpg"
                 bytes.size >= 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() -> "png"
                 bytes.size >= 4 && bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() -> "gif"
@@ -924,6 +975,11 @@ class LocalBookImporter(
             }
         }
     }
+
+    private data class ZipEntryIndex(
+        val exact: Map<String, ZipEntry>,
+        val lower: Map<String, ZipEntry>,
+    )
 
     internal sealed interface XhtmlBlock {
         data class Text(val value: String) : XhtmlBlock
@@ -960,9 +1016,9 @@ class LocalBookImporter(
         val title: String,
         val author: String,
         val description: String,
-        val coverBytes: ByteArray?,
+        val coverRef: String?,
         val volumes: List<ParsedLocalVolume>,
-        val embeddedImages: Map<String, ByteArray>,
+        val referencedImageRefs: List<String>,
         val format: LocalBookFormat,
     )
 
@@ -971,28 +1027,57 @@ class LocalBookImporter(
         uri: Uri,
     ): LocalBookImportResult = withContext(ioDispatcher) {
         val displayName = queryDisplayName(contentResolver, uri).orEmpty().ifBlank { "local_book" }
-        val bytes = try {
+        var tempFile: File? = null
+        try {
             val stream = contentResolver.openInputStream(uri)
                 ?: return@withContext LocalBookImportResult.Failure(
                     LocalBookImportResult.Failure.Reason.IO_ERROR,
                     "Unable to open selected document",
                 )
-            stream.use { readBoundedBytes(it, MAX_SINGLE_FILE_BYTES) }
+            val copied = stream.use { copyStreamToTempFileBounded(it, MAX_EPUB_FILE_BYTES) }
+            tempFile = copied.first
+            val fileSize = copied.second
+            if (fileSize <= 0L) {
+                return@withContext LocalBookImportResult.Failure(
+                    LocalBookImportResult.Failure.Reason.EMPTY_CONTENT,
+                    "File is empty",
+                )
+            }
+            val leading = readLeadingBytes(tempFile, 4)
+            val format = resolveFormat(displayName, leading)
+                ?: return@withContext LocalBookImportResult.Failure(
+                    LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT,
+                    displayName,
+                )
+
+            when (format) {
+                LocalBookFormat.TXT -> {
+                    if (fileSize > MAX_TXT_FILE_BYTES) {
+                        return@withContext LocalBookImportResult.Failure(
+                            LocalBookImportResult.Failure.Reason.FILE_TOO_LARGE,
+                            "TXT exceeded $MAX_TXT_FILE_BYTES bytes",
+                        )
+                    }
+                    importTxtFile(tempFile, displayName)
+                }
+
+                LocalBookFormat.EPUB -> importEpubFile(tempFile, displayName)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (tooLarge: FileTooLargeException) {
-            return@withContext LocalBookImportResult.Failure(
+            LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.FILE_TOO_LARGE,
                 tooLarge.message.orEmpty(),
             )
         } catch (t: Throwable) {
-            return@withContext LocalBookImportResult.Failure(
+            LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.IO_ERROR,
                 t.message.orEmpty(),
             )
+        } finally {
+            tempFile?.let { runCatching { it.delete() } }
         }
-
-        importFromBytes(bytes, displayName)
     }
 
     suspend fun importFromBytes(
@@ -1005,80 +1090,145 @@ class LocalBookImporter(
                 "File is empty",
             )
         }
-        val lowerName = fileName.lowercase(Locale.ROOT)
-        val hasZipMagic = bytes.size >= 4 &&
-            bytes[0] == ZIP_MAGIC[0] &&
-            bytes[1] == ZIP_MAGIC[1] &&
-            bytes[2] == ZIP_MAGIC[2] &&
-            bytes[3] == ZIP_MAGIC[3]
-
-        val format = when {
-            lowerName.endsWith(".epub") || hasZipMagic -> LocalBookFormat.EPUB
-            lowerName.endsWith(".txt") -> LocalBookFormat.TXT
-            else -> return@withContext LocalBookImportResult.Failure(
+        val format = resolveFormat(fileName, bytes)
+            ?: return@withContext LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT,
                 fileName,
             )
-        }
 
-        val parsed = try {
-            when (format) {
-                LocalBookFormat.EPUB -> parseEpubBook(ByteArrayInputStream(bytes), fileName)
-                LocalBookFormat.TXT -> parseTxtBook(bytes, fileName)
+        when (format) {
+            LocalBookFormat.TXT -> {
+                if (bytes.size > MAX_TXT_FILE_BYTES) {
+                    return@withContext LocalBookImportResult.Failure(
+                        LocalBookImportResult.Failure.Reason.FILE_TOO_LARGE,
+                        "TXT exceeded $MAX_TXT_FILE_BYTES bytes",
+                    )
+                }
+                val parsed = try {
+                    parseTxtBook(bytes, fileName)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (t: Throwable) {
+                    return@withContext LocalBookImportResult.Failure(
+                        LocalBookImportResult.Failure.Reason.CORRUPT_ARCHIVE,
+                        t.message.orEmpty(),
+                    )
+                }
+                importMutex.withLock {
+                    persistParsedBookOutsideLock(parsed, emptyMap(), emptyList())
+                }
             }
+
+            LocalBookFormat.EPUB -> {
+                var tempFile: File? = null
+                try {
+                    val file = createTempImportFile()
+                    tempFile = file
+                    file.writeBytes(bytes)
+                    importEpubFile(file, fileName)
+                } finally {
+                    tempFile?.let { runCatching { it.delete() } }
+                }
+            }
+        }
+    }
+
+    private suspend fun importTxtFile(file: File, fileName: String): LocalBookImportResult {
+        val parsed = try {
+            parseTxtBook(file.readBytes(), fileName)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            return@withContext LocalBookImportResult.Failure(
+            return LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.CORRUPT_ARCHIVE,
                 t.message.orEmpty(),
             )
         }
-
         if (parsed.volumes.isEmpty() || parsed.volumes.all { it.chapters.isEmpty() }) {
-            return@withContext LocalBookImportResult.Failure(
+            return LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.EMPTY_CONTENT,
                 "No readable chapters found",
             )
         }
-
-        persistParsedBook(parsed)
+        return importMutex.withLock {
+            persistParsedBookOutsideLock(parsed, emptyMap(), emptyList())
+        }
     }
 
-    private suspend fun persistParsedBook(parsed: ParsedLocalBook): LocalBookImportResult {
-        val nowMs = wallClockMs()
-        val filesDir = storageRootProvider()
-        val writtenFiles = mutableListOf<File>()
+    private suspend fun importEpubFile(epubFile: File, fileName: String): LocalBookImportResult {
+        return importMutex.withLock {
+            val filesDir = storageRootProvider()
+            val aid = database.novelDao().getMaxAidAtLeast(LOCAL_AID_BASE) + 1
+            val writtenFiles = mutableListOf<File>()
+            val imageUrlByRef = LinkedHashMap<String, String>()
+            var nextImgIndex = 1
 
+            val parsed = try {
+                parseEpubFile(
+                    epubFile = epubFile,
+                    fileName = fileName,
+                    imageSink = { refPath, imgBytes, isCover ->
+                        if (filesDir != null) {
+                            if (isCover) {
+                                val coverFile = File(File(filesDir, "imgs").apply { mkdirs() }, "$aid.jpg")
+                                coverFile.writeBytes(imgBytes)
+                                writtenFiles.add(coverFile)
+                            } else {
+                                val savesImgsDir = File(filesDir, "saves/imgs").apply { mkdirs() }
+                                val ext = imageExtensionFor(refPath, imgBytes)
+                                val syntheticUrl = localIllustrationUrl(aid, nextImgIndex++, ext)
+                                val legacyName = WenkuXmlParsers.generateLegacyImageFileName(syntheticUrl)
+                                val imgFile = File(savesImgsDir, legacyName)
+                                imgFile.writeBytes(imgBytes)
+                                writtenFiles.add(imgFile)
+                                imageUrlByRef[refPath] = syntheticUrl
+                            }
+                        }
+                    },
+                )
+            } catch (cancelled: CancellationException) {
+                writtenFiles.forEach { runCatching { it.delete() } }
+                throw cancelled
+            } catch (t: Throwable) {
+                writtenFiles.forEach { runCatching { it.delete() } }
+                return@withLock LocalBookImportResult.Failure(
+                    LocalBookImportResult.Failure.Reason.CORRUPT_ARCHIVE,
+                    t.message.orEmpty(),
+                )
+            }
+
+            if (parsed.volumes.isEmpty() || parsed.volumes.all { it.chapters.isEmpty() }) {
+                writtenFiles.forEach { runCatching { it.delete() } }
+                return@withLock LocalBookImportResult.Failure(
+                    LocalBookImportResult.Failure.Reason.EMPTY_CONTENT,
+                    "No readable chapters found",
+                )
+            }
+
+            persistParsedBookOutsideLock(
+                parsed = parsed,
+                imageUrlByRef = imageUrlByRef,
+                writtenFiles = writtenFiles,
+                preallocatedAid = aid,
+            )
+        }
+    }
+
+    private suspend fun persistParsedBookOutsideLock(
+        parsed: ParsedLocalBook,
+        imageUrlByRef: Map<String, String>,
+        writtenFiles: List<File>,
+        preallocatedAid: Int? = null,
+    ): LocalBookImportResult {
+        val nowMs = wallClockMs()
         return try {
-            val allocated = database.withTransaction {
-                val aid = database.novelDao().getMaxAidAtLeast(LOCAL_AID_BASE) + 1
+            // Only lightweight Room inserts execute inside the WAL write transaction; all image
+            // file writes have already completed above.
+            database.withTransaction {
+                val aid = preallocatedAid ?: (database.novelDao().getMaxAidAtLeast(LOCAL_AID_BASE) + 1)
                 var nextVid = database.tocDao().getMaxVidAtLeast(LOCAL_VID_BASE) + 1
                 var nextCid = database.tocDao().getMaxCidAtLeast(LOCAL_CID_BASE) + 1
                 val minSortOrder = database.novelDao().getMinBookshelfSortOrder()
-
-                // Write cover + embedded illustrations into OfflineFirstWenkuImageFetcher's roots.
-                val imageUrlByRef = LinkedHashMap<String, String>()
-                if (filesDir != null) {
-                    parsed.coverBytes?.let { cover ->
-                        val coverFile = File(File(filesDir, "imgs").apply { mkdirs() }, "$aid.jpg")
-                        coverFile.writeBytes(cover)
-                        writtenFiles.add(coverFile)
-                    }
-                    if (parsed.embeddedImages.isNotEmpty()) {
-                        val savesImgsDir = File(filesDir, "saves/imgs").apply { mkdirs() }
-                        var imgIndex = 1
-                        for ((refPath, imgBytes) in parsed.embeddedImages) {
-                            val ext = imageExtensionFor(refPath, imgBytes)
-                            val syntheticUrl = localIllustrationUrl(aid, imgIndex++, ext)
-                            val legacyName = WenkuXmlParsers.generateLegacyImageFileName(syntheticUrl)
-                            val imgFile = File(savesImgsDir, legacyName)
-                            imgFile.writeBytes(imgBytes)
-                            writtenFiles.add(imgFile)
-                            imageUrlByRef[refPath] = syntheticUrl
-                        }
-                    }
-                }
 
                 val volumeEntities = mutableListOf<VolumeEntity>()
                 val chapterEntities = mutableListOf<ChapterEntity>()
@@ -1116,10 +1266,11 @@ class LocalBookImporter(
                         }
                         val finalContent = rewrittenContent.trim().ifEmpty { chapter.title }
                         val contentBytes = finalContent.toByteArray(StandardCharsets.UTF_8)
-                        val imageUrlsJson = if (resolvedImageUrls.isEmpty()) {
+                        val distinctUrls = resolvedImageUrls.distinct()
+                        val imageUrlsJson = if (distinctUrls.isEmpty()) {
                             "[]"
                         } else {
-                            JSONArray(resolvedImageUrls.distinct()).toString()
+                            JSONArray(distinctUrls).toString()
                         }
                         totalChars += finalContent.length
 
@@ -1141,7 +1292,7 @@ class LocalBookImporter(
                                 contentText = finalContent,
                                 byteLength = contentBytes.size,
                                 imageUrlsJson = imageUrlsJson,
-                                imageCount = resolvedImageUrls.distinct().size,
+                                imageCount = distinctUrls.size,
                                 sha256Checksum = DigestUtils.sha256Hex(finalContent),
                                 downloadedAtMs = nowMs,
                             ),
@@ -1192,7 +1343,6 @@ class LocalBookImporter(
                     format = parsed.format,
                 )
             }
-            allocated
         } catch (cancelled: CancellationException) {
             writtenFiles.forEach { runCatching { it.delete() } }
             throw cancelled
@@ -1205,22 +1355,49 @@ class LocalBookImporter(
         }
     }
 
-    private class FileTooLargeException(message: String) : RuntimeException(message)
-
-    private suspend fun readBoundedBytes(stream: InputStream, maxBytes: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        val buffer = ByteArray(READ_BUFFER_BYTES)
-        var total = 0
-        while (true) {
-            currentCoroutineContext().ensureActive()
-            val read = stream.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > maxBytes) {
-                throw FileTooLargeException("File exceeded maximum size ($maxBytes bytes)")
-            }
-            out.write(buffer, 0, read)
+    private fun createTempImportFile(): File {
+        val dir = cacheRootProvider()?.takeIf { it.isDirectory || it.mkdirs() }
+        return if (dir != null) {
+            File.createTempFile("wk8_local_import_", ".tmp", dir)
+        } else {
+            File.createTempFile("wk8_local_import_", ".tmp")
         }
-        return out.toByteArray()
     }
+
+    private suspend fun copyStreamToTempFileBounded(
+        stream: InputStream,
+        maxBytes: Long,
+    ): Pair<File, Long> {
+        val tempFile = createTempImportFile()
+        var total = 0L
+        try {
+            tempFile.outputStream().use { out ->
+                val buffer = ByteArray(READ_BUFFER_BYTES)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val read = stream.read(buffer)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw FileTooLargeException("File exceeded maximum size ($maxBytes bytes)")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            return tempFile to total
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
+        }
+    }
+
+    private fun readLeadingBytes(file: File, count: Int): ByteArray {
+        return file.inputStream().use { input ->
+            val buf = ByteArray(count)
+            val read = input.read(buf)
+            if (read <= 0) ByteArray(0) else buf.copyOf(read)
+        }
+    }
+
+    private class FileTooLargeException(message: String) : RuntimeException(message)
 }

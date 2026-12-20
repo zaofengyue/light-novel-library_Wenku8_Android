@@ -3,16 +3,32 @@ package org.mewx.wenku8.data.repository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class LocalBookImporterTest {
+
+    private val zipMagic = byteArrayOf(0x50, 0x4B, 0x03, 0x04)
+
+    @Test
+    fun resolveFormat_acceptsEpubTxtAndExtensionlessZipOnly() {
+        assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("book.epub", zipMagic))
+        assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("BOOK.EPUB", ByteArray(0)))
+        assertEquals(LocalBookFormat.TXT, LocalBookImporter.resolveFormat("novel.txt", "hello".toByteArray()))
+        assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("local_book", zipMagic))
+
+        assertNull(LocalBookImporter.resolveFormat("archive.zip", zipMagic))
+        assertNull(LocalBookImporter.resolveFormat("document.docx", zipMagic))
+        assertNull(LocalBookImporter.resolveFormat("backup.wk8backup.zip", zipMagic))
+        assertNull(LocalBookImporter.resolveFormat("notes.pdf", "%PDF".toByteArray()))
+    }
 
     @Test
     fun extractTitleAndAuthorFromFileName_parsesCommonFormats() {
@@ -62,29 +78,37 @@ class LocalBookImporterTest {
     }
 
     @Test
-    fun extractXhtmlBlocks_extractsTextImagesAndStripsScripts() {
+    fun extractXhtmlBlocks_extractsTextImagesAndAllBlockBoundaries() {
         val xhtml = """
             <html>
               <head><title>测试</title><style>.a{color:red}</style></head>
               <body>
                 <script>alert("x")</script>
-                <h1>第一章</h1>
-                <p>你好&nbsp;&amp;&nbsp;世界！</p>
+                <header>页眉</header>
+                <section><h1>第一章</h1><blockquote>引用段落</blockquote></section>
+                <article><p>你好&nbsp;&amp;&nbsp;世界！</p><table><tr><td>单元格</td></tr></table></article>
                 <p><img src="../Images/illus1.png" alt="illus"/></p>
-                <p>结束。</p>
+                <footer>页脚</footer>
               </body>
             </html>
         """.trimIndent()
         val blocks = LocalBookImporter.extractXhtmlBlocks(xhtml)
-        assertEquals(4, blocks.size)
-        assertEquals(LocalBookImporter.XhtmlBlock.Text("第一章"), blocks[0])
-        assertEquals(LocalBookImporter.XhtmlBlock.Text("你好 & 世界！"), blocks[1])
-        assertEquals(LocalBookImporter.XhtmlBlock.Image("../Images/illus1.png"), blocks[2])
-        assertEquals(LocalBookImporter.XhtmlBlock.Text("结束。"), blocks[3])
+        assertEquals(
+            listOf(
+                LocalBookImporter.XhtmlBlock.Text("页眉"),
+                LocalBookImporter.XhtmlBlock.Text("第一章"),
+                LocalBookImporter.XhtmlBlock.Text("引用段落"),
+                LocalBookImporter.XhtmlBlock.Text("你好 & 世界！"),
+                LocalBookImporter.XhtmlBlock.Text("单元格"),
+                LocalBookImporter.XhtmlBlock.Image("../Images/illus1.png"),
+                LocalBookImporter.XhtmlBlock.Text("页脚"),
+            ),
+            blocks,
+        )
     }
 
     @Test
-    fun parseEpubBook_readsMetadataNestedVolumesCoverAndEmbeddedImages() = runTest {
+    fun parseEpubFile_supportsCaseInsensitiveContainerNestedVolumesCoverAndEmbeddedImages() = runTest {
         val tinyPng = byteArrayOf(
             0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
             0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -93,91 +117,110 @@ class LocalBookImporterTest {
             0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
             0xAE.toByte(), 0x42, 0x60, 0x82.toByte(),
         )
-        val epubBytes = buildZipBytes(
-            mapOf(
-                "mimetype" to "application/epub+zip".toByteArray(StandardCharsets.US_ASCII),
-                "META-INF/container.xml" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-                      <rootfiles>
-                        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-                      </rootfiles>
-                    </container>
-                """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-                "OEBPS/content.opf" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
-                      <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                        <dc:title>测试轻小说</dc:title>
-                        <dc:creator>测试作者</dc:creator>
-                        <dc:description>一段简介</dc:description>
-                        <meta name="cover" content="cover-img"/>
-                      </metadata>
-                      <manifest>
-                        <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-                        <item id="cover-img" href="Images/cover.png" media-type="image/png" properties="cover-image"/>
-                        <item id="illus1" href="Images/illus1.png" media-type="image/png"/>
-                        <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
-                        <item id="ch2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
-                      </manifest>
-                      <spine toc="ncx">
-                        <itemref idref="ch1"/>
-                        <itemref idref="ch2"/>
-                      </spine>
-                    </package>
-                """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-                "OEBPS/toc.ncx" to """
-                    <?xml version="1.0" encoding="UTF-8"?>
-                    <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-                      <navMap>
-                        <navPoint id="v1" playOrder="1">
-                          <navLabel><text>第一卷</text></navLabel>
-                          <navPoint id="c1" playOrder="2">
-                            <navLabel><text>序章</text></navLabel>
-                            <content src="Text/ch1.xhtml"/>
-                          </navPoint>
-                          <navPoint id="c2" playOrder="3">
-                            <navLabel><text>第一章</text></navLabel>
-                            <content src="Text/ch2.xhtml"/>
-                          </navPoint>
-                        </navPoint>
-                      </navMap>
-                    </ncx>
-                """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-                "OEBPS/Images/cover.png" to tinyPng,
-                "OEBPS/Images/illus1.png" to tinyPng,
-                "OEBPS/Text/ch1.xhtml" to """
-                    <html><body><h1>序章</h1><p>正文内容第一段。</p></body></html>
-                """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-                "OEBPS/Text/ch2.xhtml" to """
-                    <html><body><p>插图页：</p><img src="../Images/illus1.png"/></body></html>
-                """.trimIndent().toByteArray(StandardCharsets.UTF_8),
-            ),
-        )
+        val tempEpub = File.createTempFile("wk8_test_", ".epub")
+        try {
+            writeZipFile(
+                tempEpub,
+                mapOf(
+                    "mimetype" to "application/epub+zip".toByteArray(StandardCharsets.US_ASCII),
+                    // Deliberately mixed-case container path to verify case-insensitive lookup.
+                    "meta-inf/CONTAINER.XML" to """
+                        <?xml version="1.0" encoding="UTF-8"?>
+                        <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                          <rootfiles>
+                            <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                          </rootfiles>
+                        </container>
+                    """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    "OEBPS/content.opf" to """
+                        <?xml version="1.0" encoding="UTF-8"?>
+                        <package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+                          <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                            <dc:title>测试轻小说</dc:title>
+                            <dc:creator>测试作者</dc:creator>
+                            <dc:description>一段简介</dc:description>
+                            <meta name="cover" content="cover-img"/>
+                          </metadata>
+                          <manifest>
+                            <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                            <item id="cover-img" href="Images/cover.png" media-type="image/png" properties="cover-image"/>
+                            <item id="illus1" href="Images/illus1.png" media-type="image/png"/>
+                            <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+                            <item id="ch2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+                          </manifest>
+                          <spine toc="ncx">
+                            <itemref idref="ch1"/>
+                            <itemref idref="ch2"/>
+                          </spine>
+                        </package>
+                    """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    "OEBPS/toc.ncx" to """
+                        <?xml version="1.0" encoding="UTF-8"?>
+                        <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                          <navMap>
+                            <navPoint id="v1" playOrder="1">
+                              <navLabel><text>第一卷</text></navLabel>
+                              <navPoint id="c1" playOrder="2">
+                                <navLabel><text>序章</text></navLabel>
+                                <content src="Text/ch1.xhtml"/>
+                              </navPoint>
+                              <navPoint id="c2" playOrder="3">
+                                <navLabel><text>第一章</text></navLabel>
+                                <content src="Text/ch2.xhtml"/>
+                              </navPoint>
+                            </navPoint>
+                          </navMap>
+                        </ncx>
+                    """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    "OEBPS/Images/cover.png" to tinyPng,
+                    "OEBPS/Images/illus1.png" to tinyPng,
+                    "OEBPS/Text/ch1.xhtml" to """
+                        <html><body><h1>序章</h1><p>正文内容第一段。</p></body></html>
+                    """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                    "OEBPS/Text/ch2.xhtml" to """
+                        <html><body><p>插图页：</p><img src="../Images/illus1.png"/></body></html>
+                    """.trimIndent().toByteArray(StandardCharsets.UTF_8),
+                ),
+            )
 
-        val book = LocalBookImporter.parseEpubBook(ByteArrayInputStream(epubBytes), "fallback.epub")
-        assertEquals("测试轻小说", book.title)
-        assertEquals("测试作者", book.author)
-        assertEquals("一段简介", book.description)
-        assertNotNull(book.coverBytes)
-        assertEquals(1, book.volumes.size)
-        assertEquals("第一卷", book.volumes[0].title)
-        assertEquals(2, book.volumes[0].chapters.size)
-        assertEquals("序章", book.volumes[0].chapters[0].title)
-        assertEquals("第一章", book.volumes[0].chapters[1].title)
-        assertTrue(book.volumes[0].chapters[1].content.contains("<!--image-->OEBPS/Images/illus1.png<!--image-->"))
-        assertEquals(1, book.embeddedImages.size)
+            var sawCover = false
+            val extractedImages = mutableListOf<String>()
+            val book = LocalBookImporter.parseEpubFile(
+                epubFile = tempEpub,
+                fileName = "fallback.epub",
+                imageSink = { refPath, _, isCover ->
+                    if (isCover) {
+                        sawCover = true
+                    } else {
+                        extractedImages.add(refPath)
+                    }
+                },
+            )
+            assertEquals("测试轻小说", book.title)
+            assertEquals("测试作者", book.author)
+            assertEquals("一段简介", book.description)
+            assertNotNull(book.coverRef)
+            assertTrue(sawCover)
+            assertEquals(listOf("OEBPS/Images/illus1.png"), extractedImages)
+            assertEquals(1, book.volumes.size)
+            assertEquals("第一卷", book.volumes[0].title)
+            assertEquals(2, book.volumes[0].chapters.size)
+            assertEquals("序章", book.volumes[0].chapters[0].title)
+            assertEquals("第一章", book.volumes[0].chapters[1].title)
+            assertTrue(book.volumes[0].chapters[1].content.contains("<!--image-->OEBPS/Images/illus1.png<!--image-->"))
+            assertEquals(listOf("OEBPS/Images/illus1.png"), book.referencedImageRefs)
+        } finally {
+            tempEpub.delete()
+        }
     }
 
-    private fun buildZipBytes(entries: Map<String, ByteArray>): ByteArray {
-        val out = ByteArrayOutputStream()
-        ZipOutputStream(out).use { zip ->
+    private fun writeZipFile(target: File, entries: Map<String, ByteArray>) {
+        ZipOutputStream(FileOutputStream(target)).use { zip ->
             for ((name, bytes) in entries) {
                 zip.putNextEntry(ZipEntry(name))
                 zip.write(bytes)
                 zip.closeEntry()
             }
         }
-        return out.toByteArray()
     }
 }

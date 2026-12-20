@@ -189,6 +189,7 @@ object BookshelfTestTags {
     const val CONFIRM_REMOVE_BUTTON = "bookshelf_confirm_remove_button"
     const val EMPTY_SHELF_STATE = "bookshelf_empty_shelf_state"
     const val IMPORT_LOCAL_BOOK_BUTTON = "bookshelf_import_local_book_button"
+    const val IMPORT_LOCAL_BOOK_MENU_ITEM = "bookshelf_import_local_book_menu_item"
     const val EMPTY_FILTER_STATE = "bookshelf_empty_filter_state"
     const val SPINE_3D_CONTAINER = "bookshelf_spine3d_container"
     const val SPINE_3D_STAGE = "bookshelf_spine3d_stage"
@@ -1168,7 +1169,7 @@ private fun BookshelfHeaderSection(
                             onShowSmartUpdateMenuChange(false)
                             onImportLocalBookClick()
                         },
-                        modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_BUTTON),
+                        modifier = Modifier.testTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_MENU_ITEM),
                     )
                 }
             }

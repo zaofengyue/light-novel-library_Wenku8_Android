@@ -1782,6 +1782,45 @@ class BookshelfScreenAndSyncTest {
         ).assertTextEquals("100%")
     }
 
+    @Test
+    fun localImportedBook_isExcludedFromCloudSyncPushSmartUpdateAndCacheClear() = runTest {
+        val gateway = FakeBookshelfCatalogGateway()
+        val repository = BookshelfRepository(
+            database = database,
+            catalogGateway = gateway,
+            novelTocSyncRepository = tocSyncRepository,
+        )
+        val importer = org.mewx.wenku8.data.repository.LocalBookImporter(
+            database = database,
+            storageRootProvider = { null },
+        )
+        val imported = importer.importFromBytes(
+            bytes = "第一章 起程\n这是本地导入的正文内容。".toByteArray(Charsets.UTF_8),
+            fileName = "本地测试书 - 作者.txt",
+        ) as org.mewx.wenku8.data.repository.LocalBookImportResult.Success
+
+        assertTrue(org.mewx.wenku8.data.repository.LocalBookImporter.isLocalAid(imported.aid))
+        val localCids = database.chapterContentDao().getCachedChapterIdsForNovel(imported.aid)
+        assertEquals(1, localCids.size)
+
+        // 1. Cloud sync must never push local imported books to `do=add`.
+        val syncOutcome = repository.syncWithCloudBookcase(Wenku8API.AppLanguage.SC)
+        assertTrue(syncOutcome is CloudBookshelfSyncOutcome.Success)
+        assertTrue(gateway.pushedAidsToCloud.isEmpty())
+
+        // 2. Smart update must skip local imported books.
+        val updateSummary = repository.smartUpdateShelfNovels(
+            aids = listOf(imported.aid),
+            appLanguage = Wenku8API.AppLanguage.SC,
+        )
+        assertEquals(0, updateSummary.updatedNovelCount)
+        assertEquals(0, gateway.fetchedFullMetaCount)
+
+        // 3. Batch cache clear must preserve local book chapters permanently.
+        repository.clearCachedChaptersForNovels(listOf(imported.aid))
+        assertEquals(localCids, database.chapterContentDao().getCachedChapterIdsForNovel(imported.aid))
+    }
+
     private class FakeAccountSwitchTransport : WenkuTransport {
         override val isEndpointConfigured: Boolean = true
         var activeServerUsername: String = "alice"
