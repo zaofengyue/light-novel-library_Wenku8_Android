@@ -104,20 +104,17 @@ class DiagnosticsNetworkMonitor(
     private val powerManager =
         appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
-    override fun currentSnapshot(): NetworkSnapshot {
-        val cm = connectivityManager ?: return NetworkSnapshot(
-            isConnected = false,
-            underlyingTransports = emptySet(),
-        )
+    override fun currentSnapshot(): NetworkSnapshot = runCatching {
+        val cm = connectivityManager ?: return@runCatching offlineSnapshot()
         val activeNetwork = cm.activeNetwork
-            ?: return NetworkSnapshot(
+            ?: return@runCatching NetworkSnapshot(
                 isConnected = false,
                 underlyingTransports = emptySet(),
                 isDataSaverRestricted = readDataSaverRestricted(cm),
                 isPowerSaveMode = powerManager?.isPowerSaveMode == true,
             )
-        return snapshotForNetwork(cm, activeNetwork)
-    }
+        snapshotForNetwork(cm, activeNetwork)
+    }.getOrElse { offlineSnapshot() }
 
     override fun observeDefaultNetworkSnapshots(): Flow<NetworkSnapshot> = callbackFlow {
         val cm = connectivityManager
@@ -158,23 +155,23 @@ class DiagnosticsNetworkMonitor(
         }
     }
 
-    private fun snapshotForNetwork(cm: ConnectivityManager, network: Network): NetworkSnapshot {
+    private fun snapshotForNetwork(cm: ConnectivityManager, network: Network): NetworkSnapshot = runCatching {
         val capabilities = cm.getNetworkCapabilities(network)
-            ?: return NetworkSnapshot(
+            ?: return@runCatching NetworkSnapshot(
                 internalNetworkHandleKey = network.networkHandle.toString(),
                 isConnected = false,
                 underlyingTransports = emptySet(),
                 isDataSaverRestricted = readDataSaverRestricted(cm),
                 isPowerSaveMode = powerManager?.isPowerSaveMode == true,
             )
-        return snapshotFromCapabilities(cm, network, capabilities)
-    }
+        snapshotFromCapabilities(cm, network, capabilities)
+    }.getOrElse { offlineSnapshot() }
 
     private fun snapshotFromCapabilities(
         cm: ConnectivityManager,
         network: Network,
         capabilities: NetworkCapabilities,
-    ): NetworkSnapshot {
+    ): NetworkSnapshot = runCatching {
         val transports = buildSet {
             if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
                 add(UnderlyingTransportKind.WIFI)
@@ -194,7 +191,7 @@ class DiagnosticsNetworkMonitor(
         val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         val isCaptivePortal = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
 
-        return NetworkSnapshot(
+        NetworkSnapshot(
             internalNetworkHandleKey = network.networkHandle.toString(),
             isConnected = hasInternet,
             underlyingTransports = transports,
@@ -204,13 +201,18 @@ class DiagnosticsNetworkMonitor(
             isPowerSaveMode = powerManager?.isPowerSaveMode == true,
             isCaptivePortal = isCaptivePortal,
         )
-    }
+    }.getOrElse { offlineSnapshot() }
 
-    private fun readDataSaverRestricted(cm: ConnectivityManager): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+    private fun readDataSaverRestricted(cm: ConnectivityManager): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             cm.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
         } else {
             false
         }
-    }
+    }.getOrDefault(false)
+
+    private fun offlineSnapshot(): NetworkSnapshot = NetworkSnapshot(
+        isConnected = false,
+        underlyingTransports = emptySet(),
+    )
 }
