@@ -377,10 +377,6 @@ class NovelDetailAndDownloadTest {
                     onOpenReviews = { aid, _ -> openedReviewsAid = aid },
                     onAuthorClicked = { author -> clickedAuthor = author },
                     onTagClicked = { tag -> clickedTag = tag },
-                    isNetworkAvailableForAdOverride = true,
-                    isGmsAvailableForAdOverride = true,
-                    canRequestAdsForAdOverride = true,
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -432,10 +428,6 @@ class NovelDetailAndDownloadTest {
 
         val listNode = composeTestRule.onNodeWithTag(NovelDetailTestTags.SCREEN_ROOT + "_list")
 
-        // Zero-CLS pre-reserved 50dp server-support slot when online + GMS available
-        listNode.performScrollToNode(hasTestTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD))
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_SLOT)
-            .assertHeightIsAtLeast(50.dp)
 
         // Volume headers must NOT show an underneath "插图章节" chip and must keep uniform height
         // regardless of whether a volume contains an illustration chapter!
@@ -647,25 +639,6 @@ class NovelDetailAndDownloadTest {
     }
 
     @Test
-    fun serverSupportBannerAd_collapsesCompletelyWhenOffline() {
-        composeTestRule.setContent {
-            Wenku8ExpressiveTheme(themeMode = Wenku8ThemeMode.ARCHIVAL_DAY) {
-                ServerSupportBannerAd(
-                    isNetworkAvailableOverride = false,
-                    isGmsAvailableOverride = true,
-                    enableLiveAdViewInflation = false,
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-        assertEquals(
-            0,
-            composeTestRule.onAllNodesWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-                .fetchSemanticsNodes().size,
-        )
-    }
-
-    @Test
     fun shareButton_sharesShareWenku8AppBookUrlAcrossLocales() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         Shadows.shadowOf(app).clearNextStartedActivities()
@@ -719,334 +692,6 @@ class NovelDetailAndDownloadTest {
     }
 
     @Test
-    fun serverSupportBannerAd_debugBuildUsesTestAdMobAppAndBannerIdsExclusively() {
-        val debugUnits = ServerSupportAdConstants.candidateBannerAdUnitIds(isDebugBuild = true)
-        assertEquals(
-            listOf(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID),
-            debugUnits,
-        )
-        assertFalse(
-            "Debug builds must never request the production AdMob banner unit ID",
-            debugUnits.contains(ServerSupportAdConstants.PRODUCTION_BANNER_AD_UNIT_ID),
-        )
-
-        val releaseUnits = ServerSupportAdConstants.candidateBannerAdUnitIds(isDebugBuild = false)
-        assertEquals(
-            listOf(ServerSupportAdConstants.PRODUCTION_BANNER_AD_UNIT_ID),
-            releaseUnits,
-        )
-        assertFalse(
-            "Release builds must never fall back to the Google demo AdMob banner unit ID",
-            releaseUnits.contains(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID),
-        )
-
-        // Default parameter tracks BuildConfig.DEBUG (true in debug unit tests).
-        assertEquals(
-            listOf(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(),
-        )
-
-        // Merged debug AndroidManifest must resolve ADMOB_APP_ID to Google's official demo App ID.
-        val appContext = ApplicationProvider.getApplicationContext<android.content.Context>()
-        @Suppress("DEPRECATION")
-        val appInfo = appContext.packageManager.getApplicationInfo(
-            appContext.packageName,
-            android.content.pm.PackageManager.GET_META_DATA,
-        )
-        val resolvedAdMobAppId = appInfo.metaData?.getString("com.google.android.gms.ads.APPLICATION_ID")
-        assertEquals(ServerSupportAdConstants.DEV_TEST_ADMOB_APP_ID, resolvedAdMobAppId)
-        assertTrue(resolvedAdMobAppId != ServerSupportAdConstants.PRODUCTION_ADMOB_APP_ID)
-    }
-
-    @Test
-    fun serverSupportBannerAd_usesNeutralCompliantLabelAcrossLocales() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val expectedByLocale = listOf(
-            Locale.SIMPLIFIED_CHINESE to "广告",
-            Locale.TAIWAN to "廣告",
-            Locale("zh", "HK") to "廣告",
-        )
-        for ((locale, expectedLabel) in expectedByLocale) {
-            val localizedConfig = Configuration(app.resources.configuration).apply {
-                setLocale(locale)
-            }
-            val localizedContext = app.createConfigurationContext(localizedConfig)
-            val label = localizedContext.getString(R.string.detail_ad_support_label)
-            assertEquals(expectedLabel, label)
-            assertFalse(
-                "Ad attribution label must not contain click-encouraging 'support' wording",
-                label.contains("支持") || label.contains("支援"),
-            )
-        }
-    }
-
-    @Test
-    fun serverSupportBannerAd_reservesVisibleSlotWhileLoadingCollapsesOnFailureAndPreservesAcrossScroll() {
-        assertEquals(
-            listOf(ServerSupportAdConstants.PRODUCTION_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(isDebugBuild = false),
-        )
-        assertEquals(
-            listOf(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(isDebugBuild = true),
-        )
-
-        val holder = NovelDetailBannerAdHolder(initialPhase = BannerAdLoadPhase.Loading)
-        assertTrue(holder.shouldRenderVisibleCard)
-
-        composeTestRule.setContent {
-            Wenku8ExpressiveTheme(themeMode = Wenku8ThemeMode.ARCHIVAL_DAY) {
-                androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = androidx.compose.ui.Modifier
-                        .testTag("ad_scroll_test_list"),
-                ) {
-                    item(key = "top") {
-                        androidx.compose.material3.Text("顶部简介")
-                    }
-                    if (holder.shouldRenderVisibleCard) {
-                        item(key = "detail_server_support_ad") {
-                            ServerSupportBannerAd(holder = holder)
-                        }
-                    }
-                    items(40) { idx ->
-                        androidx.compose.material3.Text(
-                            text = "章节行 $idx",
-                            modifier = androidx.compose.ui.Modifier
-                                .testTag("scroll_row_$idx"),
-                        )
-                    }
-                }
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // 1. While Loading: visible opaque reserved slot is mounted on-screen (zero CLS, no 0-alpha staging)
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertIsDisplayed()
-
-        // 2. When Collapsed (offline/no-GMS): disappears completely
-        composeTestRule.runOnIdle { holder.markCollapsedForTest() }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertDoesNotExist()
-
-        // 3. When Failed: remains invisible both initially and after scrolling down & back up
-        composeTestRule.runOnIdle { holder.markFailedForTest() }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertDoesNotExist()
-
-        val scrollList = composeTestRule.onNodeWithTag("ad_scroll_test_list")
-        scrollList.performScrollToNode(hasTestTag("scroll_row_35"))
-        composeTestRule.waitForIdle()
-        scrollList.performScrollToNode(hasTestTag("scroll_row_0"))
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertDoesNotExist()
-
-        // 4. When Loaded: card renders and remains Loaded across scrolling down & back up
-        composeTestRule.runOnIdle { holder.markLoadedForTest() }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertIsDisplayed()
-
-        scrollList.performScrollToNode(hasTestTag("scroll_row_35"))
-        composeTestRule.waitForIdle()
-        scrollList.performScrollToNode(hasTestTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD))
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertIsDisplayed()
-    }
-
-    @Test
-    fun inlineAdaptiveBanner_resolvesPlacementSizesAndUnitsStrictlyByBuildType() {
-        for (placement in InlineBannerPlacement.entries) {
-            assertEquals(
-                listOf(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID),
-                ServerSupportAdConstants.candidateBannerAdUnitIds(
-                    placement = placement,
-                    isDebugBuild = true,
-                ),
-            )
-            val prodUnits = ServerSupportAdConstants.candidateBannerAdUnitIds(
-                placement = placement,
-                isDebugBuild = false,
-            )
-            assertEquals(1, prodUnits.size)
-            assertFalse(prodUnits.contains(ServerSupportAdConstants.DEV_TEST_BANNER_AD_UNIT_ID))
-        }
-
-        assertEquals(
-            listOf(ServerSupportAdConstants.PRODUCTION_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(
-                placement = InlineBannerPlacement.NOVEL_DETAIL_STANDARD,
-                isDebugBuild = false,
-            ),
-        )
-        assertEquals(
-            listOf(ServerSupportAdConstants.PRODUCTION_POST_READING_LARGE_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(
-                placement = InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE,
-                isDebugBuild = false,
-            ),
-        )
-        assertEquals(
-            listOf(ServerSupportAdConstants.PRODUCTION_DISCOVERY_FEED_BANNER_AD_UNIT_ID),
-            ServerSupportAdConstants.candidateBannerAdUnitIds(
-                placement = InlineBannerPlacement.DISCOVERY_FEED_INLINE,
-                isDebugBuild = false,
-            ),
-        )
-        assertEquals(
-            3,
-            setOf(
-                ServerSupportAdConstants.PRODUCTION_BANNER_AD_UNIT_ID,
-                ServerSupportAdConstants.PRODUCTION_POST_READING_LARGE_BANNER_AD_UNIT_ID,
-                ServerSupportAdConstants.PRODUCTION_DISCOVERY_FEED_BANNER_AD_UNIT_ID,
-            ).size,
-        )
-
-        val standardSize = resolveInlineAdaptiveBannerAdSize(
-            availableWidthDp = 380,
-            placement = InlineBannerPlacement.NOVEL_DETAIL_STANDARD,
-        )
-        val largeSize = resolveInlineAdaptiveBannerAdSize(
-            availableWidthDp = 380,
-            placement = InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE,
-        )
-        assertEquals(380, standardSize.width)
-        assertEquals(380, largeSize.width)
-        assertTrue(
-            "Standard inline adaptive banner should be width-clamped >= 160dp",
-            resolveInlineAdaptiveBannerAdSize(100, InlineBannerPlacement.NOVEL_DETAIL_STANDARD).width == 160,
-        )
-    }
-
-    @Test
-    fun postReadingAdElevationTracker_enforcesMinDurationCooldownAndFreshness() {
-        assertEquals(10L * 60_000L, ServerSupportAdConstants.POST_READING_LARGE_AD_MIN_DURATION_MS)
-        assertEquals(30L * 60_000L, ServerSupportAdConstants.POST_READING_LARGE_AD_COOLDOWN_MS)
-        val tracker = PostReadingAdElevationTracker()
-
-        // Short reading session (< 10 min) does not elevate
-        tracker.onReaderSessionStarted(aid = 5, nowMonoMs = 1_000L)
-        assertEquals(null, tracker.onReaderSessionEnded(nowMonoMs = 1_000L + 9L * 60_000L))
-
-        // Qualifying session (>= 10 min) elevates with nonce = 1
-        tracker.onReaderSessionStarted(aid = 5, nowMonoMs = 100_000L)
-        val firstToken = tracker.onReaderSessionEnded(nowMonoMs = 100_000L + 10L * 60_000L)
-        assertNotNull(firstToken)
-        assertEquals(1, firstToken!!.nonce)
-        assertEquals(5, firstToken.targetAid)
-        assertTrue(firstToken.isFreshAt(firstToken.issuedAtMonoMs + 5L * 60_000L))
-        assertFalse(firstToken.isFreshAt(firstToken.issuedAtMonoMs + 11L * 60_000L))
-
-        // Second long session inside 30-min cooldown is suppressed
-        val cooldownStart = firstToken.issuedAtMonoMs + 5L * 60_000L
-        tracker.onReaderSessionStarted(aid = 5, nowMonoMs = cooldownStart)
-        assertEquals(null, tracker.onReaderSessionEnded(nowMonoMs = cooldownStart + 20L * 60_000L))
-
-        // Session ending after 30-min cooldown elevates cleanly with nonce = 2
-        val postCooldownStart = firstToken.issuedAtMonoMs + 25L * 60_000L
-        tracker.onReaderSessionStarted(aid = 7, nowMonoMs = postCooldownStart)
-        val secondToken = tracker.onReaderSessionEnded(nowMonoMs = postCooldownStart + 10L * 60_000L)
-        assertNotNull(secondToken)
-        assertEquals(2, secondToken!!.nonce)
-        assertEquals(7, secondToken.targetAid)
-    }
-
-    @Test
-    fun serverSupportBannerAd_reservesLargerSlotHeightForPostReadingLargePlacement() {
-        assertTrue(
-            InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE.reservedMinHeight >
-                InlineBannerPlacement.NOVEL_DETAIL_STANDARD.reservedMinHeight,
-        )
-        composeTestRule.setContent {
-            Wenku8ExpressiveTheme(themeMode = Wenku8ThemeMode.ARCHIVAL_DAY) {
-                ServerSupportBannerAd(
-                    placement = InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE,
-                    isNetworkAvailableOverride = true,
-                    isGmsAvailableOverride = true,
-                    canRequestAdsOverride = true,
-                    enableLiveAdViewInflation = false,
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-            .assertIsDisplayed()
-        composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_SLOT)
-            .assertHeightIsAtLeast(InlineBannerPlacement.NOVEL_DETAIL_POST_READING_LARGE.reservedMinHeight)
-    }
-
-    @Test
-    fun serverSupportBannerAd_staysCollapsedAndSkipsInitWithoutConsentThenLoadsWhenConsentGranted() {
-        ServerSupportAdInitializer.resetForTests()
-        var initCalls = 0
-        ServerSupportAdInitializer.testInitAction = { _, onComplete ->
-            initCalls += 1
-            onComplete()
-        }
-        try {
-            val canRequestAdsState = androidx.compose.runtime.mutableStateOf(false)
-            lateinit var observedHolder: NovelDetailBannerAdHolder
-
-            composeTestRule.setContent {
-                Wenku8ExpressiveTheme(themeMode = Wenku8ThemeMode.ARCHIVAL_DAY) {
-                    androidx.compose.runtime.CompositionLocalProvider(
-                        LocalAdConsentCanRequestAds provides canRequestAdsState.value,
-                    ) {
-                        observedHolder = rememberNovelDetailBannerAdHolder(
-                            aid = 5,
-                            isNetworkAvailableOverride = true,
-                            isGmsAvailableOverride = true,
-                            enableLiveAdViewInflation = false,
-                        )
-                        PrefetchBannerAdEffect(
-                            holder = observedHolder,
-                            availableWidthDp = 360,
-                        )
-                        ServerSupportBannerAd(holder = observedHolder)
-                    }
-                }
-            }
-            composeTestRule.waitForIdle()
-
-            // Before consent: collapsed with zero card rendered and zero MobileAds initialization
-            assertEquals(BannerAdLoadPhase.Collapsed, observedHolder.phase)
-            assertEquals(0, initCalls)
-            assertFalse(ServerSupportAdInitializer.hasStartedInitialization)
-            composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-                .assertDoesNotExist()
-
-            // Guard check: direct startHolderBannerLoad with canRequestAds = false is a strict no-op
-            val appContext = ApplicationProvider.getApplicationContext<android.content.Context>()
-            val directLoadingHolder = NovelDetailBannerAdHolder(initialPhase = BannerAdLoadPhase.Loading)
-            runBlocking {
-                startHolderBannerLoad(
-                    holder = directLoadingHolder,
-                    context = appContext,
-                    hostContext = appContext,
-                    availableWidthDp = 360,
-                    canRequestAds = false,
-                )
-            }
-            assertEquals(0, initCalls)
-            assertFalse(directLoadingHolder.loadInProgress)
-            assertFalse(ServerSupportAdInitializer.hasStartedInitialization)
-
-            // After consent becomes true: holder transitions naturally and card renders cleanly
-            composeTestRule.runOnIdle { canRequestAdsState.value = true }
-            composeTestRule.waitForIdle()
-            assertEquals(BannerAdLoadPhase.StaticPreview, observedHolder.phase)
-            composeTestRule.onNodeWithTag(NovelDetailTestTags.SERVER_SUPPORT_AD_CARD)
-                .assertIsDisplayed()
-        } finally {
-            ServerSupportAdInitializer.resetForTests()
-        }
-    }
-
-    @Test
     fun coverImageTap_opensSingleImageArtbookLightbox_andDismissesCleanly() {
         val coverFile = File(tempAssetRoot, "cover_5.jpg")
         val bmp = Bitmap.createBitmap(200, 280, Bitmap.Config.ARGB_8888).apply {
@@ -1074,7 +719,6 @@ class NovelDetailAndDownloadTest {
                     coverLightboxImageFileResolver = { url ->
                         if (url == testCoverUrl) coverFile else null
                     },
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1131,7 +775,6 @@ class NovelDetailAndDownloadTest {
                         capturedTitle = title
                         capturedUrl = url
                     },
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1191,7 +834,6 @@ class NovelDetailAndDownloadTest {
                     bookshelfRepository = bookshelfRepository,
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1309,7 +951,6 @@ class NovelDetailAndDownloadTest {
                     bookshelfRepository = bookshelfRepository,
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1378,7 +1019,6 @@ class NovelDetailAndDownloadTest {
                     bookshelfRepository = bookshelfRepository,
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1472,7 +1112,6 @@ class NovelDetailAndDownloadTest {
                     bookshelfRepository = bookshelfRepository,
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1570,7 +1209,6 @@ class NovelDetailAndDownloadTest {
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
                     onOpenNetworkDiagnostics = { diagnosticsClicked = true },
-                    enableLiveAdViewInflation = false,
                 )
             }
         }

@@ -177,8 +177,6 @@ object DiscoveryTestTags {
     const val FEED_ERROR_CARD = "discovery_feed_error_card"
     const val FEED_RETRY_BUTTON = "discovery_feed_retry_button"
     const val FEED_DIAGNOSTICS_CHIP = "discovery_feed_diagnostics_chip"
-    const val FEED_AD_CARD_PREFIX = "discovery_feed_ad_card_"
-    const val FEED_AD_SLOT_PREFIX = "discovery_feed_ad_slot_"
 }
 
 @Composable
@@ -548,69 +546,22 @@ fun rememberDiscoveryFeedScrollStateHolder(
  *   as the **first item of the next page** if and only if a preloaded ad is already cached in
  *   memory (latched per page boundary so slots never pop in retroactively or render blank cards).
  */
-object DiscoveryFeedAdCadence {
-    const val ITEMS_PER_PAGE = 10
-
-    const val PREFETCH_LOOKAHEAD_ITEMS = 4
-}
-
 sealed interface DiscoveryFeedEntry {
     data class Novel(
         val novelIndex: Int,
         val item: DiscoveryNovelCardItem,
     ) : DiscoveryFeedEntry
-
-    data class InlineAd(
-        val slotIndex: Int,
-    ) : DiscoveryFeedEntry
 }
 
 fun buildDiscoveryFeedEntries(
     items: List<DiscoveryNovelCardItem>,
-    adsEnabled: Boolean,
+    adsEnabled: Boolean = false,
     enabledAdSlotIndices: Set<Int>? = null,
 ): List<DiscoveryFeedEntry> {
     if (items.isEmpty()) return emptyList()
-    if (!adsEnabled) {
-        return items.mapIndexed { index, item ->
-            DiscoveryFeedEntry.Novel(novelIndex = index, item = item)
-        }
+    return items.mapIndexed { index, item ->
+        DiscoveryFeedEntry.Novel(novelIndex = index, item = item)
     }
-    return buildList(items.size + (items.size / DiscoveryFeedAdCadence.ITEMS_PER_PAGE)) {
-        items.forEachIndexed { novelIndex, item ->
-            if (novelIndex > 0 && novelIndex % DiscoveryFeedAdCadence.ITEMS_PER_PAGE == 0) {
-                val slotIndex = (novelIndex / DiscoveryFeedAdCadence.ITEMS_PER_PAGE) - 1
-                if (enabledAdSlotIndices == null || slotIndex in enabledAdSlotIndices) {
-                    add(DiscoveryFeedEntry.InlineAd(slotIndex = slotIndex))
-                }
-            }
-            add(DiscoveryFeedEntry.Novel(novelIndex = novelIndex, item = item))
-        }
-    }
-}
-
-/**
- * Returns slot indices for upcoming [DiscoveryFeedEntry.InlineAd] entries located within
- * `[lastVisibleIndex, lastVisibleIndex + lookaheadItems]`, enabling Google-recommended detached
- * lookahead prefetching without wasting requests at scroll top.
- */
-fun findUpcomingInlineAdSlotsToPrefetch(
-    entries: List<DiscoveryFeedEntry>,
-    lastVisibleIndex: Int,
-    lookaheadItems: Int = DiscoveryFeedAdCadence.PREFETCH_LOOKAHEAD_ITEMS,
-): List<Int> {
-    if (entries.isEmpty() || lastVisibleIndex < 0) return emptyList()
-    val startIndex = lastVisibleIndex.coerceAtLeast(0)
-    if (startIndex > entries.lastIndex) return emptyList()
-    val endIndex = (startIndex + lookaheadItems.coerceAtLeast(0)).coerceAtMost(entries.lastIndex)
-    val result = mutableListOf<Int>()
-    for (idx in startIndex..endIndex) {
-        val entry = entries[idx]
-        if (entry is DiscoveryFeedEntry.InlineAd) {
-            result.add(entry.slotIndex)
-        }
-    }
-    return result
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -738,13 +689,11 @@ fun PaginatedNovelFeedContent(
                                 key = { entry ->
                                     when (entry) {
                                         is DiscoveryFeedEntry.Novel -> "${feedState.sortedBy.name}_${entry.item.aid}"
-                                        is DiscoveryFeedEntry.InlineAd -> "${feedState.sortedBy.name}_inline_ad_${entry.slotIndex}"
                                     }
                                 },
                                 contentType = { entry ->
                                     when (entry) {
                                         is DiscoveryFeedEntry.Novel -> "discovery_novel"
-                                        is DiscoveryFeedEntry.InlineAd -> "discovery_inline_ad"
                                     }
                                 },
                             ) { entry ->
@@ -757,8 +706,6 @@ fun PaginatedNovelFeedContent(
                                             sharedTransitionOrigin = sharedTransitionOrigin,
                                         )
                                     }
-
-                                    is DiscoveryFeedEntry.InlineAd -> Unit
                                 }
                             }
 

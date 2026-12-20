@@ -96,6 +96,12 @@ class DirectApkDownloader(
         private const val INSTALL_UNPACK_OVERHEAD_BYTES: Long = 20L * 1024L * 1024L
         private const val DEFAULT_FALLBACK_ESTIMATED_APK_BYTES: Long = 15L * 1024L * 1024L
 
+        private val cancelFallbackExecutor: java.util.concurrent.Executor by lazy {
+            java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+                Thread(runnable, "wenku8-apk-cancel").apply { isDaemon = true }
+            }
+        }
+
         private val CONTENT_RANGE_REGEX = Regex(
             pattern = """^bytes\s+(\d+)-(\d+)/(\d+|\*)$""",
             option = RegexOption.IGNORE_CASE,
@@ -609,9 +615,11 @@ class DirectApkDownloader(
     private suspend fun awaitCall(call: Call): Response =
         suspendCancellableCoroutine { continuation ->
             continuation.invokeOnCancellation {
+                val executor = (callFactory as? okhttp3.OkHttpClient)?.dispatcher?.executorService
+                    ?: cancelFallbackExecutor
                 OkHttpProbeTransport.cancelCallSafely(
                     call = call,
-                    fallbackExecutor = OkHttpProbeTransport.defaultSharedBaseOkHttpClient().dispatcher.executorService,
+                    fallbackExecutor = executor,
                 )
             }
             call.enqueue(

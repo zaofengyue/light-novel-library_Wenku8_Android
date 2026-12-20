@@ -18,6 +18,15 @@ def skipCrashlyticsUpload = providers.gradleProperty('skipCrashlyticsUpload')
         .map { it.equalsIgnoreCase('true') }
         .getOrElse(false)
 def enableReleaseCrashlyticsUpload = !isCiBuild && isPrivateApiAvailable && !skipCrashlyticsUpload
+def enableCoverage = providers.gradleProperty('enableCoverage')
+        .map { it.equalsIgnoreCase('true') }
+        .getOrElse(false)
+def releaseKeystorePath = providers.environmentVariable('RELEASE_KEYSTORE_PATH').orNull
+def releaseStorePassword = providers.environmentVariable('RELEASE_STORE_PASSWORD').orNull
+def releaseKeyAlias = providers.environmentVariable('RELEASE_KEY_ALIAS').orNull
+def releaseKeyPassword = providers.environmentVariable('RELEASE_KEY_PASSWORD').orNull
+def hasReleaseSigning = releaseKeystorePath && releaseStorePassword && releaseKeyAlias && releaseKeyPassword &&
+        new File(releaseKeystorePath).isFile()
 
 android {
     namespace 'org.mewx.wenku8'
@@ -51,11 +60,31 @@ android {
         installOptions.addAll(['--user', '0'])
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseKeystorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            universalApk false
+        }
+    }
+
     buildTypes {
         debug {
             debuggable true
             minifyEnabled false
-            enableUnitTestCoverage true
+            enableUnitTestCoverage enableCoverage
             // Official Google demo AdMob App ID removed along with ad SDKs.
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             firebaseCrashlytics {
@@ -67,12 +96,13 @@ android {
             debuggable false
             minifyEnabled true
             shrinkResources true
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             ndk {
                 // Package full unstripped symbols in AAB BUNDLE-METADATA for Play Console
                 // crash symbolication while still shipping stripped .so binaries inside the APK.
+                // ABI selection is handled by `splits.abi` above (cannot be combined with `abiFilters`).
                 debugSymbolLevel 'FULL'
-                abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
             }
             firebaseCrashlytics {
                 mappingFileUploadEnabled enableReleaseCrashlyticsUpload
@@ -142,8 +172,12 @@ androidComponents {
         variant.outputs.each { output ->
             def versionName = output.versionName.orNull
             def versionCode = output.versionCode.orNull
+            def abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }
+            def abiSuffix = abiFilter != null ? "-${abiFilter.identifier}" : ""
             if (versionName != null && versionCode != null) {
-                output.outputFileName.set("${prefix}.v${versionName}.${versionCode}.apk")
+                output.outputFileName.set("${prefix}${abiSuffix}.v${versionName}.${versionCode}.apk")
             }
         }
     }

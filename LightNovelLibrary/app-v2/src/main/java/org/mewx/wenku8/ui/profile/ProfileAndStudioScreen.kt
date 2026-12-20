@@ -148,7 +148,6 @@ object ProfileStudioTestTags {
     const val OPEN_LICENSE_BUTTON = "profile_open_license_button"
     const val OPEN_ABOUT_BUTTON = "profile_open_about_button"
     const val PRIVACY_POLICY_BUTTON = "profile_privacy_policy_button"
-    const val PRIVACY_OPTIONS_BUTTON = "profile_privacy_options_button"
     const val REPORT_BUG_GITHUB_BUTTON = "profile_report_bug_github_button"
     const val FEEDBACK_EMAIL_BUTTON = "profile_feedback_email_button"
     const val ABOUT_VERSION_TAP_TARGET = "profile_about_version_tap_target"

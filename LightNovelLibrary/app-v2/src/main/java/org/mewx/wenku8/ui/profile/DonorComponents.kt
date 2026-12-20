@@ -126,7 +126,6 @@ object DonorProfileTestTags {
     const val PASS_SERIAL_TEXT = "donor_pass_serial_text"
     const val RANK_EMBLEM_ROW = "donor_rank_emblem_row"
     const val SERVER_COUNT_TEXT = "donor_server_count_text"
-    const val HIDE_ADS_SWITCH = "donor_hide_ads_switch"
     const val REFRESH_BUTTON = "donor_refresh_button"
     const val REFRESH_FEEDBACK_TEXT = "donor_refresh_feedback_text"
     const val LOGOUT_BUTTON = "donor_logout_button"
@@ -1028,72 +1027,6 @@ fun DonorHonorCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // 4. Frosted Control Dock (User-Controlled Ad Switch)
-            val dockShape = RoundedCornerShape(14.dp)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(dockShape)
-                    .background(if (isEink) Color.White else palette.dockBg)
-                    .border(
-                        width = 1.dp,
-                        color = if (isEink) Color.Black else palette.dockBorder,
-                        shape = dockShape,
-                    )
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(
-                            if (entryMode.isNeutralCopyOnly) {
-                                R.string.donor_hidden_hide_banners_switch_title
-                            } else {
-                                R.string.donor_hide_ads_switch_title
-                            },
-                        ),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = primaryTextColor,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = stringResource(
-                            when {
-                                entryMode.isNeutralCopyOnly && hideAdsEnabled ->
-                                    R.string.donor_hidden_hide_banners_on_desc
-                                entryMode.isNeutralCopyOnly ->
-                                    R.string.donor_hidden_hide_banners_off_desc
-                                hideAdsEnabled -> R.string.donor_hide_ads_on_desc
-                                else -> R.string.donor_hide_ads_off_desc
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = secondaryTextColor,
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Switch(
-                    checked = hideAdsEnabled,
-                    onCheckedChange = onHideAdsChanged,
-                    colors = if (isEink) {
-                        SwitchDefaults.colors()
-                    } else {
-                        SwitchDefaults.colors(
-                            checkedThumbColor = Color(0xFF1F1600),
-                            checkedTrackColor = palette.accentGold,
-                            checkedBorderColor = palette.accentGold,
-                            uncheckedThumbColor = Color(0xFFE2E8F0),
-                            uncheckedTrackColor = Color(0x44FFFFFF),
-                            uncheckedBorderColor = Color(0x66FFFFFF),
-                        )
-                    },
-                    modifier = Modifier.testTag(DonorProfileTestTags.HIDE_ADS_SWITCH),
-                )
-            }
 
             refreshFeedbackResId?.let { resId ->
                 Spacer(modifier = Modifier.height(10.dp))

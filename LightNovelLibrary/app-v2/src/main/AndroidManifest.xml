@@ -34,19 +34,6 @@
         android:theme="@style/Theme.Wenku8V2"
         android:usesCleartextTraffic="true">
 
-        <!-- Official Chromium Cronet MetaDataHolder (CronetManifest):
-             Disables GMS/Mainline HTTPFlags so Cronet_ForceHttpEngineInFallback cannot silently
-             redirect JavaCronetProvider back into buggy OEM APEX libmainlinecronet (#248). -->
-        <service
-            android:name="android.net.http.MetaDataHolder"
-            android:enabled="false"
-            android:exported="false"
-            tools:ignore="MissingClass">
-            <meta-data
-                android:name="android.net.http.ReadHttpFlags"
-                android:value="false" />
-        </service>
-
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden"

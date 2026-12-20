@@ -253,6 +253,9 @@ class BackupArchiveRepository(
         const val ENTRY_MANIFEST_JSON: String = "manifest.json"
         const val ENTRY_SETTINGS_JSON: String = "settings.json"
         const val ENTRY_SNAPSHOT_DB: String = "wenku8_v2_snapshot.db"
+        private const val MAX_ARCHIVE_ENTRIES: Int = 50_000
+        private const val MAX_ARCHIVE_TOTAL_BYTES: Long = 4L * 1024L * 1024L * 1024L
+        private const val EXTRACT_BUFFER_BYTES: Int = 16 * 1024
 
         private val FORBIDDEN_FILE_NAMES = setOf(
             "cert.wk8",
@@ -761,11 +764,19 @@ class BackupArchiveRepository(
         }
     }
 
-    private fun extractArchiveSafely(sourceStream: InputStream, stagingDir: File) {
+    private suspend fun extractArchiveSafely(sourceStream: InputStream, stagingDir: File) {
         val canonicalRootPrefix = stagingDir.canonicalPath + File.separator
+        val buffer = ByteArray(EXTRACT_BUFFER_BYTES)
+        var entryCount = 0
+        var totalExtractedBytes = 0L
         ZipInputStream(BufferedInputStream(sourceStream)).use { zipIn ->
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val entry = zipIn.nextEntry ?: break
+                entryCount += 1
+                if (entryCount > MAX_ARCHIVE_ENTRIES) {
+                    throw SecurityException("Rejected backup archive: too many entries (>$MAX_ARCHIVE_ENTRIES)")
+                }
                 val rawName = entry.name.replace('\\', '/').trimStart('/')
                 if (rawName.isEmpty()) {
                     zipIn.closeEntry()
@@ -787,7 +798,18 @@ class BackupArchiveRepository(
                 } else {
                     target.parentFile?.mkdirs()
                     target.outputStream().use { out ->
-                        zipIn.copyTo(out)
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = zipIn.read(buffer)
+                            if (read == -1) break
+                            totalExtractedBytes += read
+                            if (totalExtractedBytes > MAX_ARCHIVE_TOTAL_BYTES) {
+                                throw SecurityException(
+                                    "Rejected backup archive: extracted size exceeded $MAX_ARCHIVE_TOTAL_BYTES bytes",
+                                )
+                            }
+                            out.write(buffer, 0, read)
+                        }
                     }
                 }
                 zipIn.closeEntry()

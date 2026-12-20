@@ -9,13 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       build_type:
-        description: "Build variant to assemble (debug is signed with debug key; release is unsigned)"
+        description: "Build variant to assemble (release is R8-shrunk & ABI-split; falls back to debug key if no signing secrets)"
         required: true
         type: choice
-        default: debug
+        default: release
         options:
-          - debug
           - release
+          - debug
           - both
       bump:
         description: "Version increment when release_tag is left blank"
@@ -46,7 +46,7 @@ defaults:
 
 jobs:
   build:
-    name: Build :app-v2 (${{ inputs.build_type || 'debug' }}) & Publish Release
+    name: Build :app-v2 (${{ inputs.build_type || 'release' }}) & Publish Release
     runs-on: ubuntu-latest
 
     steps:
@@ -132,17 +132,36 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Assemble defaultDebug APK
-        if: ${{ (inputs.build_type || 'debug') == 'debug' }}
+      - name: Decode optional release keystore
+        id: keystore
+        working-directory: ${{ github.workspace }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            echo "RELEASE_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "signing_mode=release-keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "signing_mode=debug-keystore" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compile unit tests (sanity check)
         run: |
           ./gradlew \
-            -PappVersionName="${{ steps.version.outputs.version_name }}" \
-            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
             -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
-            --max-workers=2 --stacktrace :app-v2:assembleDefaultDebug
+            --max-workers=2 --stacktrace :app-v2:compileDefaultDebugUnitTestKotlin
 
-      - name: Assemble defaultRelease APK (unsigned)
-        if: ${{ inputs.build_type == 'release' }}
+      - name: Assemble defaultRelease split APKs
+        if: ${{ (inputs.build_type || 'release') == 'release' }}
         run: |
           ./gradlew \
             -PappVersionName="${{ steps.version.outputs.version_name }}" \
@@ -150,7 +169,16 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
             --max-workers=2 --stacktrace :app-v2:assembleDefaultRelease
 
-      - name: Assemble defaultDebug & defaultRelease APKs
+      - name: Assemble defaultDebug split APKs
+        if: ${{ inputs.build_type == 'debug' }}
+        run: |
+          ./gradlew \
+            -PappVersionName="${{ steps.version.outputs.version_name }}" \
+            -PappVersionCode="${{ steps.version.outputs.version_code }}" \
+            -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
+            --max-workers=2 --stacktrace :app-v2:assembleDefaultDebug
+
+      - name: Assemble defaultDebug & defaultRelease split APKs
         if: ${{ inputs.build_type == 'both' }}
         run: |
           ./gradlew \
@@ -159,11 +187,12 @@ jobs:
             -Dorg.gradle.jvmargs="-Xmx3072M -Dkotlin.daemon.jvm.options=-Xmx1536M" \
             --max-workers=2 --stacktrace :app-v2:assembleDefault
 
-      - name: Publish APK(s) to GitHub Release
+      - name: Publish split APK(s) to GitHub Release
         working-directory: ${{ github.workspace }}
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
+          BUILD_TYPE: ${{ inputs.build_type || 'release' }}
+          SIGNING_MODE: ${{ steps.keystore.outputs.signing_mode }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -174,34 +203,48 @@ jobs:
           rm -rf release-assets
           mkdir -p release-assets
 
-          if [[ "$BUILD_TYPE" == "debug" || "$BUILD_TYPE" == "both" ]]; then
-            DEBUG_APKS=(LightNovelLibrary/app-v2/build/outputs/apk/default/debug/*.apk)
-            if [[ ${#DEBUG_APKS[@]} -eq 0 ]]; then
-              echo "::error::No defaultDebug APK found"
+          copy_split_apks() {
+            local dir="$1"
+            local variant_label="$2"
+            local files=("$dir"/*.apk)
+            if [[ ${#files[@]} -eq 0 ]]; then
+              echo "::error::No APK files found in $dir"
               exit 1
             fi
-            cp "${DEBUG_APKS[0]}" "release-assets/wenku8-v${VERSION_NAME}-debug.apk"
-          fi
+            for apk in "${files[@]}"; do
+              local base abi
+              base="$(basename "$apk")"
+              if [[ "$base" == *arm64-v8a* ]]; then
+                abi="arm64-v8a"
+              elif [[ "$base" == *armeabi-v7a* ]]; then
+                abi="armeabi-v7a"
+              elif [[ "$base" == *x86_64* ]]; then
+                abi="x86_64"
+              else
+                abi="universal"
+              fi
+              cp "$apk" "release-assets/wenku8-v${VERSION_NAME}-${abi}-${variant_label}.apk"
+            done
+          }
 
           if [[ "$BUILD_TYPE" == "release" || "$BUILD_TYPE" == "both" ]]; then
-            RELEASE_APKS=(LightNovelLibrary/app-v2/build/outputs/apk/default/release/*.apk)
-            if [[ ${#RELEASE_APKS[@]} -eq 0 ]]; then
-              echo "::error::No defaultRelease APK found"
-              exit 1
-            fi
-            cp "${RELEASE_APKS[0]}" "release-assets/wenku8-v${VERSION_NAME}-release-unsigned.apk"
+            copy_split_apks "LightNovelLibrary/app-v2/build/outputs/apk/default/release" "release"
+          fi
+
+          if [[ "$BUILD_TYPE" == "debug" || "$BUILD_TYPE" == "both" ]]; then
+            copy_split_apks "LightNovelLibrary/app-v2/build/outputs/apk/default/debug" "debug"
           fi
 
           ASSETS=(release-assets/*.apk)
-          echo "Publishing release assets:"
+          echo "Publishing split release assets:"
           ls -lh "${ASSETS[@]}"
 
           SHORT_SHA="${GITHUB_SHA::7}"
           NOTES="Version: \`${VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`)"$'\n'
-          NOTES+="Commit: \`${SHORT_SHA}\` | Variant: \`${BUILD_TYPE}\` | Ad-free | \`api-stub\`"
-          if [[ "$BUILD_TYPE" == "release" || "$BUILD_TYPE" == "both" ]]; then
-            NOTES+=$'\n\nNote: `defaultRelease` APK is unsigned.'
-          fi
+          NOTES+="Commit: \`${SHORT_SHA}\` | Variant: \`${BUILD_TYPE}\` | Signing: \`${SIGNING_MODE}\` | Ad-free | \`api-stub\`"$'\n\n'
+          NOTES+="- \`arm64-v8a\`: Most modern Android phones (recommended)"$'\n'
+          NOTES+="- \`armeabi-v7a\`: Older 32-bit Android devices"$'\n'
+          NOTES+="- \`x86_64\`: Android emulators / ChromeOS"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; uploading APK(s) with --clobber."

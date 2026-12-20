@@ -1094,7 +1094,6 @@ class ArtbookHeroTransitionTest {
                     novelDownloadRepository = downloadRepository,
                     appLanguage = Wenku8API.AppLanguage.SC,
                     coverLightboxImageFileResolver = { coverFile },
-                    enableLiveAdViewInflation = false,
                 )
             }
         }
@@ -1207,7 +1206,6 @@ class ArtbookHeroTransitionTest {
                         liveProvider = provider
                     },
                     coverLightboxImageFileResolver = { coverFile },
-                    enableLiveAdViewInflation = false,
                 )
             }
         }

@@ -203,8 +203,6 @@ object NovelDetailTestTags {
     const val OFFLINE_PRESERVED_BANNER = "novel_detail_offline_preserved_banner"
     const val ACTIVE_DOWNLOAD_BANNER = "novel_detail_active_download_banner"
     const val CANCEL_DOWNLOAD_BUTTON = "novel_detail_cancel_download_button"
-    const val SERVER_SUPPORT_AD_CARD = "novel_detail_server_support_ad_card"
-    const val SERVER_SUPPORT_AD_SLOT = "novel_detail_server_support_ad_slot"
     const val TOC_SEARCH_TOGGLE = "novel_detail_toc_search_toggle"
     const val TOC_SEARCH_INPUT = "novel_detail_toc_search_input"
     const val TOC_ORDER_TOGGLE = "novel_detail_toc_order_toggle"
@@ -247,7 +245,7 @@ data class ReaderLaunchRequest(
  * Inherits the active global [MaterialTheme] palette consistently across every theme mode
  * (including `Wenku8ThemeMode.SYSTEM` Material You dynamic colors and `LocalEinkMode`),
  * separates the primary reading `SplitButtonLayout` from the 3 secondary actions (`已在书架 / 加入书架`,
- * `离线缓存`, `书评`), embeds the single Zero-CLS `ServerSupportBannerAd` between Synopsis and Volume
+ * `离线缓存`, `书评`), and renders Volume Directory below Synopsis.
  * Accordions, and surfaces 1-tap `🖼 插图章节` chips on collapsed volume rows.
  */
 @OptIn(

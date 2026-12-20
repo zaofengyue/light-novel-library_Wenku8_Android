@@ -432,9 +432,7 @@
     <string name="profile_report_bug_github_desc">前往 GitHub Issues 提交缺陷或功能建议</string>
     <string name="profile_feedback_email_desc">通过邮件发送附带版本与设备信息的反馈</string>
     <string name="profile_privacy_policy_action">隐私政策</string>
-    <string name="profile_privacy_policy_desc">查看应用数据收集、广告与隐私保护说明</string>
-    <string name="profile_privacy_options_action">隐私与广告选项</string>
-    <string name="profile_privacy_options_desc">管理欧洲经济区/英国地区的广告与数据同意设置</string>
+    <string name="profile_privacy_policy_desc">查看应用数据收集与隐私保护说明</string>
     <string name="profile_license_desc">查看开源协议与第三方依赖致谢</string>
     <string name="profile_about_desc_format">当前版本 %1$s (%2$d) · %3$s</string>
     <string name="profile_about_easter_egg">✨ 旅途愉快！愿每一本轻小说都为你留下一段奇诺般的风景 (5/5)</string>
@@ -559,7 +557,6 @@
     <string name="detail_synopsis_empty">暂无内容简介</string>
     <string name="detail_synopsis_expand">展开全部</string>
     <string name="detail_synopsis_collapse">收起简介</string>
-    <string name="detail_ad_support_label">广告</string>
     <string name="detail_toc_header_format">目录与分卷 (共 %1$d 卷)</string>
     <string name="detail_toc_search_action">搜章节</string>
     <string name="detail_toc_search_placeholder">筛选分卷或章节标题…</string>
@@ -721,9 +718,6 @@
     <string name="donor_honor_servers_format">已赞助 %1$d 台 Server</string>
     <string name="donor_honor_special_title">特别鸣谢赞助者</string>
     <string name="donor_honor_meta_format">%1$s · 已激活设备 %2$d / %3$d</string>
-    <string name="donor_hide_ads_switch_title">隐藏广告横幅</string>
-    <string name="donor_hide_ads_on_desc">已关闭全部页面广告横幅，享受纯净阅读</string>
-    <string name="donor_hide_ads_off_desc">感谢您继续展示广告支持服务器运行，赞助者身份保持有效</string>
     <string name="donor_refresh_action">刷新贡献</string>
     <string name="donor_refresh_success">已同步最新贡献状态</string>
     <string name="donor_refresh_offline_fallback">暂无法连接服务器，将继续使用本机离线凭证</string>
@@ -733,7 +727,7 @@
     <string name="donor_logout_confirm_action">确认退出</string>
     <string name="donor_future_perks_note">感谢持续支持，后续还将陆续解锁更多赞助者专属功能。</string>
     <string name="donor_invite_card_title">支持服务器运行</string>
-    <string name="donor_invite_card_subtitle">已赞助用户可通过邮箱验证解锁去广告与专属徽章</string>
+    <string name="donor_invite_card_subtitle">已赞助用户可通过邮箱验证解锁专属徽章</string>
     <string name="donor_invite_verify_button">验证赞助者邮箱</string>
     <string name="donor_sheet_title">验证赞助者邮箱</string>
     <string name="donor_sheet_subtitle">输入您在 Buy Me a Coffee 赞助时使用的邮箱，接收 6 位一次性验证码。</string>
@@ -778,9 +772,6 @@
     <string name="donor_hidden_verify_entry_button">邮箱验证</string>
     <string name="donor_hidden_verified_title">服务器特别守护者</string>
     <string name="donor_hidden_verified_servers_format">服务器守护 · %1$d 台 Server</string>
-    <string name="donor_hidden_hide_banners_switch_title">隐藏底部支持横幅</string>
-    <string name="donor_hidden_hide_banners_on_desc">已隐藏底部支持横幅，享受纯净阅读</string>
-    <string name="donor_hidden_hide_banners_off_desc">当前保持默认横幅展示，守护者身份保持有效</string>
     <string name="donor_hidden_refresh_action">刷新状态</string>
     <string name="donor_hidden_logout_confirm_title">退出本机守护者认证？</string>
     <string name="donor_hidden_future_perks_note">感谢持续支持，后续还将陆续解锁更多守护者专属体验。</string>

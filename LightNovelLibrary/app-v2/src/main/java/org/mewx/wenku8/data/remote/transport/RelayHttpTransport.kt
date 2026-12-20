@@ -172,6 +172,7 @@ class RelayHttpTransport(
     companion object {
         private const val MIN_REMAINING_BUDGET_FOR_FALLBACK_MS: Long = 350L
         private const val MAX_CONTROL_JSON_BYTES: Int = 4096
+        private const val MAX_DECODED_RESPONSE_BYTES: Int = 32 * 1024 * 1024
         private const val HEADER_UPDATE_HINT = "X-WK8-Update-Hint"
         private const val HEADER_MIN_VERSION = "X-WK8-Min-Version"
         private val lenientJson = Json { ignoreUnknownKeys = true }
@@ -391,6 +392,7 @@ class RelayHttpTransport(
                             remainingCallBudgetMs = remainingMs,
                         )
                         if (secondAttempt is AttemptOutcome.HttpClockSkew) {
+                            learnedServerClockOffsetMs = secondAttempt.serverTimeMs - System.currentTimeMillis()
                             serverClockOffsetUpdater(secondAttempt.serverTimeMs)
                             val retryRemainingMs = remainingBudgetMs(overallStartedAtMs)
                             if (retryRemainingMs >= MIN_REMAINING_BUDGET_FOR_FALLBACK_MS) {
@@ -696,7 +698,11 @@ class RelayHttpTransport(
 
     private fun readBoundedControlBody(response: Response): String {
         return try {
-            val bytes = readDecodedResponseBytes(response, maxBytes = MAX_CONTROL_JSON_BYTES)
+            val bytes = readDecodedResponseBytes(
+                response,
+                maxBytes = MAX_CONTROL_JSON_BYTES,
+                throwOnOverflow = false,
+            )
             String(bytes, StandardCharsets.UTF_8)
         } catch (_: Exception) {
             ""
@@ -770,7 +776,11 @@ class RelayHttpTransport(
         }
     }
 
-    private fun readDecodedResponseBytes(response: Response, maxBytes: Int = Int.MAX_VALUE): ByteArray {
+    private fun readDecodedResponseBytes(
+        response: Response,
+        maxBytes: Int = MAX_DECODED_RESPONSE_BYTES,
+        throwOnOverflow: Boolean = true,
+    ): ByteArray {
         val contentEncoding = response.header("Content-Encoding")?.lowercase(Locale.ROOT).orEmpty()
         val rawStream = response.body.byteStream()
         val effectiveStream = if (contentEncoding.contains("gzip")) {
@@ -795,6 +805,9 @@ class RelayHttpTransport(
                 if (read == -1) break
                 out.write(buffer, 0, read)
                 total += read
+            }
+            if (throwOnOverflow && total >= maxBytes && input.read() != -1) {
+                throw IOException("Decoded response body exceeded maxBytes=$maxBytes")
             }
             return out.toByteArray()
         }

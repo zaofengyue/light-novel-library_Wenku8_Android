@@ -73,12 +73,6 @@ class DonorComponentsAndEntryTest {
         composeRule.onNodeWithTag(DonorProfileTestTags.PASS_SERIAL_TEXT).assertTextContains("NO. 0034")
         composeRule.onNodeWithTag(DonorProfileTestTags.SERVER_COUNT_TEXT).assertTextContains("10", substring = true)
         composeRule.onNodeWithContentDescription("1 个太阳 1 颗星星").assertIsDisplayed()
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).assertIsOn()
-
-        // Toggle hide ads off without losing donor card
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).performClick()
-        assertFalse(hideAds)
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).assertIsOff()
 
         // Refresh shows inline confirmation
         composeRule.onNodeWithTag(DonorProfileTestTags.REFRESH_BUTTON).performClick()
@@ -110,22 +104,20 @@ class DonorComponentsAndEntryTest {
         }
 
         // Expanded by default
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag(DonorProfileTestTags.HONOR_CARD_COLLAPSED_STRIP).fetchSemanticsNodes().size)
 
-        // Tap collapse button -> compact collector strip with serial & emblems, controls hidden
+        // Tap collapse button -> compact collector strip with serial & emblems
         composeRule.onNodeWithTag(DonorProfileTestTags.HONOR_CARD_COLLAPSE_TOGGLE).performClick()
         assertTrue(collapsed)
         composeRule.onNodeWithTag(DonorProfileTestTags.HONOR_CARD_COLLAPSED_STRIP, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(DonorProfileTestTags.PASS_SERIAL_TEXT, useUnmergedTree = true).assertTextContains("NO. 0034")
         composeRule.onNodeWithTag(DonorProfileTestTags.SERVER_COUNT_TEXT, useUnmergedTree = true).assertTextContains("10", substring = true)
         composeRule.onNodeWithContentDescription("1 个太阳 1 颗星星", useUnmergedTree = true).assertIsDisplayed()
-        assertEquals(0, composeRule.onAllNodesWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).fetchSemanticsNodes().size)
 
         // Tap collapsed strip -> expands back to full collector pass
         composeRule.onNodeWithTag(DonorProfileTestTags.HONOR_CARD).performClick()
         assertFalse(collapsed)
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).assertIsDisplayed()
+        composeRule.onNodeWithTag(DonorProfileTestTags.REFRESH_BUTTON).assertIsDisplayed()
     }
 
     @Test
@@ -314,12 +306,7 @@ class DonorComponentsAndEntryTest {
 
         composeRule.onNodeWithText("WENKU8 · GUARDIAN").assertIsDisplayed()
         composeRule.onNodeWithTag(DonorProfileTestTags.SERVER_COUNT_TEXT).assertTextContains("服务器守护 · 10 台 Server")
-        composeRule.onNodeWithText("已隐藏底部支持横幅，享受纯净阅读").assertIsDisplayed()
         composeRule.onNodeWithText("感谢持续支持，后续还将陆续解锁更多守护者专属体验。").assertIsDisplayed()
-
-        // Toggle switch off shows guardian neutral off-state description
-        composeRule.onNodeWithTag(DonorProfileTestTags.HIDE_ADS_SWITCH).performClick()
-        composeRule.onNodeWithText("当前保持默认横幅展示，守护者身份保持有效").assertIsDisplayed()
 
         // Logout dialog uses neutral guardian title instead of sponsor wording
         composeRule.onNodeWithTag(DonorProfileTestTags.LOGOUT_BUTTON).performClick()
