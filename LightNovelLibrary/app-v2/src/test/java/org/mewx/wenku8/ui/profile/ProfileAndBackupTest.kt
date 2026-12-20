@@ -852,15 +852,9 @@ class ProfileAndBackupTest {
             composeTestRule.onNodeWithText("偏好与阅读").assertIsDisplayed()
             composeTestRule.onNodeWithText("22 sp · 系统无衬线 · 音量键翻页开").assertIsDisplayed()
 
-            // 2. Network master-switch split row: body opens diagnostics, trailing switch toggles auto-optimize
-            composeTestRule.onNodeWithTag(ProfileStudioTestTags.LIST)
-                .performScrollToNode(hasTestTag(ProfileStudioTestTags.ENTRY_NETWORK))
-            composeTestRule.onNodeWithTag(ProfileStudioTestTags.OPEN_DIAGNOSTICS_BUTTON).performClick()
-            assertEquals(1, diagnosticsOpened)
-            val initialAutoOpt = prefsState.autoOptimizeConnectionEnabled
-            composeTestRule.onNodeWithTag(ProfileStudioTestTags.AUTO_ROUTING_SWITCH).performClick()
-            composeTestRule.waitForIdle()
-            assertEquals(!initialAutoOpt, prefsState.autoOptimizeConnectionEnabled)
+            // 2. Network master-switch row is hidden in pure local reader mode
+            composeTestRule.onNodeWithTag(ProfileStudioTestTags.ENTRY_NETWORK).assertDoesNotExist()
+            assertEquals(0, diagnosticsOpened)
 
             // 3. Appearance subscreen: language switch updates preference and live Hub summary
             composeTestRule.onNodeWithTag(ProfileStudioTestTags.LIST)
@@ -1530,17 +1524,8 @@ class ProfileAndBackupTest {
         composeTestRule.onNodeWithText("墨水屏", substring = true).assertIsDisplayed()
         composeTestRule.onNodeWithText("24 sp · 系统衬线 · 音量键翻页开").assertIsDisplayed()
 
-        composeTestRule.onNodeWithTag(ProfileStudioTestTags.LIST)
-            .performScrollToNode(hasTestTag(ProfileStudioTestTags.ENTRY_NETWORK))
-        composeTestRule.onNodeWithText("优选 104.16.1.2 (38 ms) · NRT").assertIsDisplayed()
-        val networkRowBounds = composeTestRule
-            .onNodeWithTag(ProfileStudioTestTags.ENTRY_NETWORK)
-            .fetchSemanticsNode()
-            .boundsInRoot
-        assertTrue(
-            "Segmented network row must stay inside 320dp viewport (${networkRowBounds.right} <= ${rootBounds.right + 1f})",
-            networkRowBounds.right <= rootBounds.right + 1f,
-        )
+        composeTestRule.onNodeWithTag(ProfileStudioTestTags.ENTRY_NETWORK).assertDoesNotExist()
+        assertTrue(rootBounds.width > 0f)
     }
 
     @Test

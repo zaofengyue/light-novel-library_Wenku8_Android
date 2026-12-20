@@ -285,10 +285,6 @@ fun ProfileAndStudioScreen(
         return
     }
 
-    LaunchedEffect(serverNoticeAndUpdateRepository, preferences.appLanguage) {
-        serverNoticeAndUpdateRepository?.loadAndRefreshNotice(preferences.appLanguage)
-    }
-
     val activeNotice = if (serverNoticeAndUpdateRepository != null) {
         val state by serverNoticeAndUpdateRepository.activeNotice.collectAsStateWithLifecycle()
         state
@@ -306,15 +302,6 @@ fun ProfileAndStudioScreen(
         ev
     } else {
         null
-    }
-    LaunchedEffect(donorEntitlementRepository, verifiedDonorState != null) {
-        if (verifiedDonorState != null) {
-            donorEntitlementRepository?.renewIfDue(
-                force = false,
-                minIntervalMs = DonorEntitlementRepository.PROFILE_ENTRY_REFRESH_INTERVAL_MS,
-                failureBackoffMs = DonorEntitlementRepository.PROFILE_ENTRY_FAILURE_BACKOFF_MS,
-            )
-        }
     }
     val appUpdateUiState: AppUpdateUiState? = if (appUpdateCoordinator != null) {
         val state by appUpdateCoordinator.uiState.collectAsStateWithLifecycle()

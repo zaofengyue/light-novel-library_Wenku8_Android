@@ -44,7 +44,7 @@ import java.io.IOException
  * - `reader_font_path` (`""` = system default) -> [readerCustomFontPath]
  * - `reader_background_path` (`""` = system default) -> [readerCustomBackgroundPath]
  * - Plus `v2.0`: [themeMode] (where [Wenku8ThemeMode.SYSTEM] unifies system Day/Night + Material You
- *   dynamic color), [defaultHomeDestination] (`LATEST` default / `BOOKSHELF`), [bookshelfViewMode],
+ *   dynamic color), [defaultHomeDestination] (`BOOKSHELF` default / `LATEST`), [bookshelfViewMode],
  *   [bookshelfSortMode], [readerPageTurnMode], [readerColumnMode], [readerPaperPreset],
  *   [readerKeepScreenOn], [readerEdgeBrightnessDragEnabled], [volumeKeyPagingEnabled],
  *   [autoOptimizeConnectionEnabled], and [legacyV1InternalMigrationVersion].
@@ -865,7 +865,7 @@ class UserPreferencesRepository(
         )
         val defaultHome = enumValueOrDefault(
             raw = prefs[Keys.DEFAULT_HOME_DESTINATION],
-            default = DefaultHomeDestination.LATEST,
+            default = DefaultHomeDestination.BOOKSHELF,
         )
         val screenOrientationMode = enumValueOrDefault(
             raw = prefs[Keys.SCREEN_ORIENTATION_MODE],

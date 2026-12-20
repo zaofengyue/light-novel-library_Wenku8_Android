@@ -38,12 +38,12 @@ class UserPreferencesRepositoryTest {
     }
 
     @Test
-    fun defaultPreferencesMatchV1ParityAndDefaultLatestHome() = runTest(UnconfinedTestDispatcher()) {
+    fun defaultPreferencesMatchV1ParityAndDefaultBookshelfHome() = runTest(UnconfinedTestDispatcher()) {
         val repository = createRepository(this)
         val defaults = repository.preferencesFlow.first()
 
         assertEquals(Wenku8API.AppLanguage.SC, defaults.appLanguage)
-        assertEquals(DefaultHomeDestination.LATEST, defaults.defaultHomeDestination)
+        assertEquals(DefaultHomeDestination.BOOKSHELF, defaults.defaultHomeDestination)
         assertEquals(Wenku8ThemeMode.CLASSIC_BLUE, defaults.themeMode)
         assertFalse(defaults.einkModeEnabled)
         assertEquals(18, defaults.readerFontSizeSp)

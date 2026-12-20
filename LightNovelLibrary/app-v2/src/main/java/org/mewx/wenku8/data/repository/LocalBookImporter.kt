@@ -407,13 +407,14 @@ class LocalBookImporter(
                 val index = indexZipEntriesSafely(zip)
                 var totalReadBytes = 0L
 
-                fun readEntryBounded(path: String): ByteArray? {
+                suspend fun readEntryBounded(path: String): ByteArray? {
                     val entry = findZipEntry(index, path) ?: return null
                     zip.getInputStream(entry).use { stream ->
                         val out = ByteArrayOutputStream()
                         val buffer = ByteArray(READ_BUFFER_BYTES)
                         var entryRead = 0
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = stream.read(buffer)
                             if (read == -1) break
                             entryRead += read
@@ -1027,6 +1028,14 @@ class LocalBookImporter(
         uri: Uri,
     ): LocalBookImportResult = withContext(ioDispatcher) {
         val displayName = queryDisplayName(contentResolver, uri).orEmpty().ifBlank { "local_book" }
+        val baseLower = displayName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase(Locale.ROOT)
+        val ext = baseLower.substringAfterLast('.', missingDelimiterValue = "")
+        if (ext.isNotEmpty() && ext != "epub" && ext != "txt") {
+            return@withContext LocalBookImportResult.Failure(
+                LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT,
+                displayName,
+            )
+        }
         var tempFile: File? = null
         try {
             val stream = contentResolver.openInputStream(uri)

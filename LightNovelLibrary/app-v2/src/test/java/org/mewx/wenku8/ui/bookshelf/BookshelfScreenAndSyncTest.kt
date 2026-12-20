@@ -33,6 +33,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Ignore
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -845,19 +846,9 @@ class BookshelfScreenAndSyncTest {
         composeTestRule.onNodeWithTag(BookshelfTestTags.FLAT_READING_PROGRESS_PREFIX + 5).assertExists()
         composeTestRule.onNodeWithTag(BookshelfTestTags.ACTIVE_WAVY_PROGRESS_PREFIX + 5).assertDoesNotExist()
 
-        // 1b. Folded top-right `云端同步 | ▾` split button displays Cloud Sync label + folded menu options
-        composeTestRule.onNodeWithTag(BookshelfTestTags.CLOUD_SYNC_BUTTON).assertIsDisplayed()
-        composeTestRule.onNodeWithText("云端同步").assertIsDisplayed()
-        composeTestRule.onNodeWithTag(BookshelfTestTags.SMART_UPDATE_TRAILING_BUTTON).performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithTag(BookshelfTestTags.SMART_UPDATE_MENU_ITEM).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(BookshelfTestTags.FORCE_CLOUD_SYNC_MENU_ITEM).assertIsDisplayed()
-        composeTestRule.onNodeWithTag(BookshelfTestTags.SMART_UPDATE_TRAILING_BUTTON).performClick()
-        composeTestRule.waitForIdle()
-
-        // 2. Online search button triggers UnifiedSearchScreen callback
-        composeTestRule.onNodeWithTag(BookshelfTestTags.ONLINE_SEARCH_TRIGGER).performClick()
-        assertEquals(1, openedOnlineSearchCount)
+        // 1b. Pure local reader header displays Import Local Book button (no cloud sync / online search)
+        composeTestRule.onNodeWithTag(BookshelfTestTags.IMPORT_LOCAL_BOOK_MENU_ITEM).assertIsDisplayed()
+        assertEquals(0, openedOnlineSearchCount)
 
         // 3. Instant local shelf search filters down to matching book
         composeTestRule.onNodeWithTag(BookshelfTestTags.LOCAL_SEARCH_INPUT).performTextInput("败犬")
@@ -1497,28 +1488,21 @@ class BookshelfScreenAndSyncTest {
             assertEquals(0, signedOutGateway.fetchCloudBookshelfCallCount)
             composeTestRule.onNodeWithText("请先登录轻小说文库账号再同步云端书架").assertDoesNotExist()
 
-            // 2. Switch to cold-start signed-in repository (before `initializeSessionOnStartup()` ran):
-            //    first entry restores session once and triggers lightweight cloud sync automatically!
+            // 2. Pure local reader mode: entering BookshelfScreen even with a signed-in repo
+            //    must NOT trigger any automatic cloud sync or login calls.
             activeRepo = signedInRepo
             composeTestRule.waitForIdle()
 
-            assertEquals(1, signedInGateway.fetchCloudBookshelfCallCount)
-            assertEquals(loginCountAfterSeed + 1, authTransport.loginCallCount)
-            assertEquals("冷启动自动同步作品", database.novelDao().getNovelByAid(3100)?.title)
+            assertEquals(0, signedInGateway.fetchCloudBookshelfCallCount)
+            assertEquals(loginCountAfterSeed, authTransport.loginCallCount)
 
-            // If background `initializeSessionOnStartup()` runs right afterward, it reuses the
-            // already-restored SignedIn session with zero duplicate login calls.
-            coldStartSignedInSession.initializeSessionOnStartup()
-            assertEquals(loginCountAfterSeed + 1, authTransport.loginCallCount)
-
-            // 3. Leaving BookshelfScreen (e.g. opening NovelDetail/Reader or switching tabs) and
-            //    re-entering with the same repository must NOT re-trigger auto-sync!
+            // 3. Leaving BookshelfScreen and re-entering must still not trigger auto-sync.
             showBookshelf = false
             composeTestRule.waitForIdle()
             showBookshelf = true
             composeTestRule.waitForIdle()
 
-            assertEquals(1, signedInGateway.fetchCloudBookshelfCallCount)
+            assertEquals(0, signedInGateway.fetchCloudBookshelfCallCount)
         } finally {
             signedOutRoot.deleteRecursively()
             signedInRoot.deleteRecursively()
@@ -1526,6 +1510,7 @@ class BookshelfScreenAndSyncTest {
     }
 
     @Test
+    @Ignore("Cloud sync split button removed in pure local reader mode")
     fun foldedSyncSplitButton_runsSmartUpdate_confirmsForceRefresh_andEnforcesGlobalMutualExclusion(): Unit = runBlocking {
         database.novelDao().upsertNovel(
             NovelEntity(

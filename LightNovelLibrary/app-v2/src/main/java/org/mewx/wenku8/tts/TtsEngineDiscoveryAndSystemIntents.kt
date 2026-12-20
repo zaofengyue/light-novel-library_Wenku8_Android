@@ -140,13 +140,13 @@ object TtsEngineDiscovery {
         return result
     }
 
-    fun isNetworkConnected(context: Context): Boolean {
+    fun isNetworkConnected(context: Context): Boolean = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+            ?: return@runCatching false
+        val network = cm.activeNetwork ?: return@runCatching false
+        val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(false)
 
     private fun queryTtsServices(pm: PackageManager) = runCatching {
         val intent = Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE)

@@ -708,29 +708,6 @@ private fun AppearanceSettingsBody(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    // Default Home Destination (`LATEST` vs `BOOKSHELF`)
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = stringResource(R.string.setting_default_home_title),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            DefaultHomeDestination.entries.forEach { option ->
-                                FilterChip(
-                                    selected = option == preferences.defaultHomeDestination,
-                                    onClick = { onDefaultHomeSelected(option) },
-                                    label = { Text(stringResource(option.optionLabelResId)) },
-                                )
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
                     // Content & UI Language (`SC` / `TC`)
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(

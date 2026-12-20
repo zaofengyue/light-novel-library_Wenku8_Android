@@ -3,8 +3,6 @@ package org.mewx.wenku8
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
@@ -63,11 +61,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
         lifecycleScope.launch {
             coordinator.onUpdateFlowResult(result.resultCode)
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        (application as? Wenku8V2Application)?.appContainer?.triggerStartupDonorLeaseRenewal()
     }
 
     override fun onResume() {
@@ -154,7 +147,7 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
         val donorEntitlementRepository = appContainer.donorEntitlementRepository
         val preferencesRepository = appContainer.userPreferencesRepository
         val discoveryRepository = appContainer.discoveryRepository
-        val hasActiveNetworkOnColdStart = checkActiveNetworkConnectivity(this)
+        val hasActiveNetworkOnColdStart = false
 
         setContent {
             val nullablePreferences by preferencesRepository.preferencesFlow
@@ -394,19 +387,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                     }
             }
         }
-    }
-
-    /**
-     * Non-blocking snapshot check of whether an active internet-capable network interface exists
-     * at cold start so [AdaptiveMainScaffold] can auto-fallback from `最新` to `本地书架` offline.
-     */
-    private fun checkActiveNetworkConnectivity(context: Context): Boolean {
-        val connectivityManager =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return false
-        val activeNetwork = connectivityManager.activeNetwork ?: return false
-        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     companion object {

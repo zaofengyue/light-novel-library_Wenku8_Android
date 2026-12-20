@@ -851,7 +851,7 @@
     <string name="bookshelf_import_success_format">已导入《%1$s》（共 %2$d 章）</string>
     <string name="bookshelf_import_success_with_images_format">已导入《%1$s》（共 %2$d 章，%3$d 张插图）</string>
     <string name="bookshelf_import_error_unsupported">不支持的文件格式，请选择 .epub 或 .txt 文件</string>
-    <string name="bookshelf_import_error_too_large">文件过大（单文件上限 64 MB）</string>
+    <string name="bookshelf_import_error_too_large">文件过大（EPUB 上限 256 MB，TXT 上限 64 MB）</string>
     <string name="bookshelf_import_error_empty">未能从文件中解析出可读章节</string>
     <string name="bookshelf_import_error_corrupt">文件损坏或格式异常，无法解析</string>
     <string name="bookshelf_import_error_io">读取或保存文件失败，请重试</string>

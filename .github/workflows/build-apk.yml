@@ -241,7 +241,7 @@ jobs:
 
           SHORT_SHA="${GITHUB_SHA::7}"
           NOTES="Version: \`${VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`)"$'\n'
-          NOTES+="Commit: \`${SHORT_SHA}\` | Variant: \`${BUILD_TYPE}\` | Signing: \`${SIGNING_MODE}\` | Ad-free | \`api-stub\`"$'\n\n'
+          NOTES+="Commit: \`${SHORT_SHA}\` | Variant: \`${BUILD_TYPE}\` | Signing: \`${SIGNING_MODE}\` | Ad-free | Pure Local Reader (No Network Permission)"$'\n\n'
           NOTES+="- \`arm64-v8a\`: Most modern Android phones (recommended)"$'\n'
           NOTES+="- \`armeabi-v7a\`: Older 32-bit Android devices"$'\n'
           NOTES+="- \`x86_64\`: Android emulators / ChromeOS"

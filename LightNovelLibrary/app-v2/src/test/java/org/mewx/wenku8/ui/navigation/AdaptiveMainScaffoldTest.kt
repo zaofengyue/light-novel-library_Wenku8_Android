@@ -111,8 +111,8 @@ class AdaptiveMainScaffoldTest {
         }
 
         composeTestRule.onNodeWithTag(MainScaffoldTestTags.COMPACT_SHORT_NAV_BAR).assertIsDisplayed()
-        composeTestRule.onNodeWithTag("${MainScaffoldTestTags.NAV_ITEM_PREFIX}latest").assertIsSelected()
-        composeTestRule.onNodeWithTag("${MainScaffoldTestTags.DESTINATION_SCREEN_PREFIX}latest").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("${MainScaffoldTestTags.NAV_ITEM_PREFIX}bookshelf").assertIsSelected()
+        composeTestRule.onNodeWithTag("${MainScaffoldTestTags.DESTINATION_SCREEN_PREFIX}bookshelf").assertIsDisplayed()
         composeTestRule.onNodeWithTag(MainScaffoldTestTags.OFFLINE_FALLBACK_BANNER).assertDoesNotExist()
     }
 
@@ -154,9 +154,6 @@ class AdaptiveMainScaffoldTest {
         }
 
         composeTestRule.onNodeWithTag("${MainScaffoldTestTags.NAV_ITEM_PREFIX}bookshelf").assertIsSelected()
-        composeTestRule.onNodeWithTag(MainScaffoldTestTags.OFFLINE_FALLBACK_BANNER).assertIsDisplayed()
-
-        composeTestRule.onNodeWithTag(MainScaffoldTestTags.DISMISS_OFFLINE_BANNER_BUTTON).performClick()
         composeTestRule.onNodeWithTag(MainScaffoldTestTags.OFFLINE_FALLBACK_BANNER).assertDoesNotExist()
     }
 
@@ -177,10 +174,8 @@ class AdaptiveMainScaffoldTest {
         }
 
         for (destination in listOf(
-            TopLevelDestination.BOOKSHELF,
-            TopLevelDestination.RANKINGS,
             TopLevelDestination.PROFILE,
-            TopLevelDestination.LATEST,
+            TopLevelDestination.BOOKSHELF,
         )) {
             composeTestRule
                 .onNodeWithTag(MainScaffoldTestTags.NAV_ITEM_PREFIX + destination.routeKey)
@@ -260,7 +255,7 @@ class AdaptiveMainScaffoldTest {
         // 3. Switching top-level tabs also resets the armed state
         fakeMonoMs += 400L
         composeTestRule
-            .onNodeWithTag("${MainScaffoldTestTags.NAV_ITEM_PREFIX}bookshelf")
+            .onNodeWithTag("${MainScaffoldTestTags.NAV_ITEM_PREFIX}profile")
             .performClick()
         composeTestRule.waitForIdle()
         fakeMonoMs += 300L

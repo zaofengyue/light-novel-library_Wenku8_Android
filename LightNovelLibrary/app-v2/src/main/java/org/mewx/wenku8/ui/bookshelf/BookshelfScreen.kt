@@ -89,8 +89,6 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.carousel.HorizontalMultiBrowseCarousel
 import androidx.compose.material3.carousel.rememberCarouselState
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -350,12 +348,10 @@ fun BookshelfScreen(
 
     var selectedAidList by rememberSaveable { mutableStateOf<List<Int>>(emptyList()) }
     var isBatchSmartUpdating by rememberSaveable { mutableStateOf(false) }
-    var isPullRefreshing by remember { mutableStateOf(false) }
     var showRemoveConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showForceSyncConfirmDialog by rememberSaveable { mutableStateOf(false) }
     var showSmartUpdateMenu by remember { mutableStateOf(false) }
     var showSortMenu by remember { mutableStateOf(false) }
-    val pullToRefreshState = rememberPullToRefreshState()
 
     val isShelfTaskRunning = snapshot.isShelfTaskRunning || isBatchSmartUpdating
 
@@ -508,14 +504,7 @@ fun BookshelfScreen(
         }
     }
 
-    // `v1` `FavFragment` (`timecount == 0`) parity: automatically trigger lightweight Cloud Sync
-    // once per cold start on the first entry into Bookshelf when signed in.
-    LaunchedEffect(bookshelfRepository) {
-        val eligible = bookshelfRepository.consumeColdStartAutoSyncEligibility()
-        if (eligible && !showOfflineFallbackBanner) {
-            launchCloudSync(forceRefreshAll = false, isSilentAutoSync = true)
-        }
-    }
+    // Pure local reader mode: cold-start auto cloud sync and pull-to-refresh cloud sync are disabled.
 
     BoxWithConstraints(
         modifier = modifier
@@ -540,29 +529,6 @@ fun BookshelfScreen(
             }
         }
 
-        PullToRefreshBox(
-            isRefreshing = isPullRefreshing,
-            onRefresh = {
-                if (isShelfTaskRunning || bookshelfRepository.isShelfTaskRunning) {
-                    isPullRefreshing = false
-                    coroutineScope.launch { pullToRefreshState.animateToHidden() }
-                } else {
-                    isPullRefreshing = true
-                    launchCloudSync(
-                        forceRefreshAll = false,
-                        isSilentAutoSync = false,
-                        onFinished = {
-                            isPullRefreshing = false
-                            coroutineScope.launch { pullToRefreshState.animateToHidden() }
-                        },
-                    )
-                }
-            },
-            state = pullToRefreshState,
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag(BookshelfTestTags.PULL_TO_REFRESH_BOX),
-        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -774,7 +740,6 @@ fun BookshelfScreen(
                     }
                 }
             }
-        }
         }
 
         if (isMultiSelectActive) {
