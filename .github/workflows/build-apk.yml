@@ -6,7 +6,6 @@ on:
     paths-ignore:
       - "README.md"
       - "LICENSE"
-      - ".github/workflows/generate-keystore.yml"
   workflow_dispatch:
     inputs:
       build_type:
