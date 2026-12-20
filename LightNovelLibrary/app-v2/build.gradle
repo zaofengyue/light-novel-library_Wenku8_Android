@@ -226,9 +226,6 @@ dependencies {
     implementation 'io.coil-kt.coil3:coil-compose:3.6.3'
     implementation 'io.coil-kt.coil3:coil-network-okhttp:3.6.3'
 
-    // WorkManager for atomic background novel downloads (Phase 4)
-    implementation 'androidx.work:work-runtime-ktx:2.12.0'
-
     // Google Play In-App Updates (Flexible flow) strictly isolated to the `playstore` flavor
     // so non-Play builds stay GMS-update-free and Play builds never include external APK prompts.
     playstoreImplementation 'com.google.android.play:app-update:2.1.0'

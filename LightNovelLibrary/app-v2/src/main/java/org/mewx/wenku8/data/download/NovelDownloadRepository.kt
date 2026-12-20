@@ -1,12 +1,6 @@
 package org.mewx.wenku8.data.download
 
 import android.content.Context
-import androidx.work.Constraints
-import androidx.work.Data
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -138,9 +132,7 @@ class NovelDownloadRepository(
     val activeDownloadsFlow: StateFlow<Map<Int, NovelDownloadProgress>> = _activeDownloadsFlow.asStateFlow()
 
     /**
-     * Enqueues a background download via AndroidX [WorkManager] when initialized in a live Android
-     * process, while also tracking cancellation cleanly and falling back to [applicationScope] in
-     * lightweight test environments where `WorkManager` is not initialized.
+     * Enqueues a background download on [applicationScope] (WorkManager removed in pure local builds).
      */
     fun startDownload(request: NovelDownloadRequest) {
         if (request.aid <= 0) return
@@ -150,23 +142,14 @@ class NovelDownloadRepository(
             mode = request.mode.name.lowercase(),
         )
 
-        val scheduledInWorkManager = enqueueWorkManagerTaskIfAvailable(request)
-        if (!scheduledInWorkManager) {
-            val job = applicationScope.launch(ioDispatcher) {
-                executeDownload(request)
-            }
-            activeJobs[request.aid] = job
+        val job = applicationScope.launch(ioDispatcher) {
+            executeDownload(request)
         }
+        activeJobs[request.aid] = job
     }
 
     fun cancelDownload(aid: Int) {
         activeJobs.remove(aid)?.cancel()
-        val ctx = appContext
-        if (ctx != null) {
-            runCatching {
-                WorkManager.getInstance(ctx).cancelUniqueWork(uniqueWorkName(aid))
-            }
-        }
         _activeDownloadsFlow.update { current ->
             val existing = current[aid] ?: return@update current
             current + (aid to existing.copy(state = NovelDownloadRunState.CANCELLED))
@@ -789,40 +772,6 @@ class NovelDownloadRepository(
             chaptersDownloaded = completed,
             failedChapters = failed,
         )
-    }
-
-    private fun enqueueWorkManagerTaskIfAvailable(request: NovelDownloadRequest): Boolean {
-        val ctx = appContext ?: return false
-        return try {
-            val workManager = WorkManager.getInstance(ctx)
-            val inputData = Data.Builder()
-                .putInt(NovelDownloadWorker.KEY_AID, request.aid)
-                .putString(NovelDownloadWorker.KEY_APP_LANGUAGE, request.appLanguage.name)
-                .putString(NovelDownloadWorker.KEY_DOWNLOAD_MODE, request.mode.name)
-                .putIntArray(NovelDownloadWorker.KEY_SELECTED_VIDS, request.selectedVolumeIds.toIntArray())
-                .putBoolean(NovelDownloadWorker.KEY_OVERWRITE_SELECTED, request.overwriteSelectedVolumes)
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-
-            val workRequest = OneTimeWorkRequestBuilder<NovelDownloadWorker>()
-                .setInputData(inputData)
-                .setConstraints(constraints)
-                .addTag(WORK_TAG_ALL_DOWNLOADS)
-                .build()
-
-            workManager.enqueueUniqueWork(
-                uniqueWorkName(request.aid),
-                ExistingWorkPolicy.REPLACE,
-                workRequest,
-            )
-            true
-        } catch (_: IllegalStateException) {
-            // WorkManager is not initialized in plain JVM / Robolectric unit tests unless explicitly set up.
-            false
-        }
     }
 
     companion object {
