@@ -182,9 +182,24 @@ class LocalBookImporter(
             return if (dot > 0) base.substring(0, dot).trim() else base
         }
 
-        internal fun resolveFormat(fileName: String, leadingBytes: ByteArray): LocalBookFormat? {
+        private val KNOWN_NON_BOOK_EXTENSIONS = setOf(
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso",
+            "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "csv",
+            "mobi", "azw", "azw3", "fb2", "djvu", "chm",
+            "json", "xml", "html", "htm", "md", "yaml", "yml",
+            "mp3", "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "wav", "flac", "ogg", "m4a",
+            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "avif", "svg",
+            "apk", "aab", "exe", "dll", "so", "bin", "dmg", "msi",
+        )
+
+        internal fun resolveFormat(
+            fileName: String,
+            leadingBytes: ByteArray,
+            mimeType: String? = null,
+        ): LocalBookFormat? {
             val base = fileName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase(Locale.ROOT)
             val ext = base.substringAfterLast('.', missingDelimiterValue = "")
+            val normalizedMime = mimeType?.trim()?.lowercase(Locale.ROOT).orEmpty()
             val hasZipMagic = leadingBytes.size >= 4 &&
                 leadingBytes[0] == ZIP_MAGIC[0] &&
                 leadingBytes[1] == ZIP_MAGIC[1] &&
@@ -194,9 +209,13 @@ class LocalBookImporter(
             return when {
                 ext == "epub" -> LocalBookFormat.EPUB
                 ext == "txt" -> LocalBookFormat.TXT
-                // Only fall back to ZIP magic sniffing when there is no explicit non-EPUB extension
-                // so .zip / .docx / .wk8backup.zip report UNSUPPORTED_FORMAT cleanly.
-                ext.isEmpty() && hasZipMagic -> LocalBookFormat.EPUB
+                ext in KNOWN_NON_BOOK_EXTENSIONS -> null
+                normalizedMime == "application/epub+zip" -> LocalBookFormat.EPUB
+                normalizedMime == "text/plain" -> LocalBookFormat.TXT
+                // Fall back to ZIP magic sniffing when the name has no explicit non-book extension
+                // (so extensionless names containing dots like `Re.Zero` still work, while `.zip`
+                // / `.docx` / `.wk8backup.zip` report UNSUPPORTED_FORMAT cleanly).
+                hasZipMagic -> LocalBookFormat.EPUB
                 else -> null
             }
         }
@@ -1028,9 +1047,10 @@ class LocalBookImporter(
         uri: Uri,
     ): LocalBookImportResult = withContext(ioDispatcher) {
         val displayName = queryDisplayName(contentResolver, uri).orEmpty().ifBlank { "local_book" }
+        val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull()?.trim()?.lowercase(Locale.ROOT)
         val baseLower = displayName.substringAfterLast('/').substringAfterLast('\\').trim().lowercase(Locale.ROOT)
         val ext = baseLower.substringAfterLast('.', missingDelimiterValue = "")
-        if (ext.isNotEmpty() && ext != "epub" && ext != "txt") {
+        if (ext in KNOWN_NON_BOOK_EXTENSIONS) {
             return@withContext LocalBookImportResult.Failure(
                 LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT,
                 displayName,
@@ -1053,7 +1073,7 @@ class LocalBookImporter(
                 )
             }
             val leading = readLeadingBytes(tempFile, 4)
-            val format = resolveFormat(displayName, leading)
+            val format = resolveFormat(displayName, leading, mimeType)
                 ?: return@withContext LocalBookImportResult.Failure(
                     LocalBookImportResult.Failure.Reason.UNSUPPORTED_FORMAT,
                     displayName,

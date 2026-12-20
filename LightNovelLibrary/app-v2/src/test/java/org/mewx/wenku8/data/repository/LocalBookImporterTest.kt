@@ -23,6 +23,8 @@ class LocalBookImporterTest {
         assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("BOOK.EPUB", ByteArray(0)))
         assertEquals(LocalBookFormat.TXT, LocalBookImporter.resolveFormat("novel.txt", "hello".toByteArray()))
         assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("local_book", zipMagic))
+        assertEquals(LocalBookFormat.EPUB, LocalBookImporter.resolveFormat("Re.Zero", zipMagic))
+        assertEquals(LocalBookFormat.TXT, LocalBookImporter.resolveFormat("Re.Zero", ByteArray(0), mimeType = "text/plain"))
 
         assertNull(LocalBookImporter.resolveFormat("archive.zip", zipMagic))
         assertNull(LocalBookImporter.resolveFormat("document.docx", zipMagic))
