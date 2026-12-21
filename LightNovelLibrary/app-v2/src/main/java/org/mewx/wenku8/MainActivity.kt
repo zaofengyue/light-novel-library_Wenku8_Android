@@ -144,7 +144,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
         }
 
         val appContainer = (application as Wenku8V2Application).appContainer
-        val donorEntitlementRepository = appContainer.donorEntitlementRepository
         val preferencesRepository = appContainer.userPreferencesRepository
         val discoveryRepository = appContainer.discoveryRepository
         val hasActiveNetworkOnColdStart = false
@@ -210,7 +209,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                                 imageLoadHealthMonitor = appContainer.imageLoadHealthMonitor,
                                 discoveryRepository = discoveryRepository,
                                 userSessionRepository = appContainer.userSessionRepository,
-                                donorEntitlementRepository = donorEntitlementRepository,
                                 onDonorHideAdsChanged = { enabled ->
                                     coroutineScope.launch {
                                         preferencesRepository.setDonorHideAdsEnabled(enabled)

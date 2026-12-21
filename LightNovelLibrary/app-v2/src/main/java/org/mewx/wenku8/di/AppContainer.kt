@@ -24,11 +24,6 @@ import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
-import org.mewx.wenku8.data.donor.AndroidDonorDeviceKeyManager
-import org.mewx.wenku8.data.donor.DonorEntitlementRepository
-import org.mewx.wenku8.data.donor.DonorEntitlementState
-import org.mewx.wenku8.data.donor.DonorEntitlementStore
-import org.mewx.wenku8.data.donor.DonorTokenVerifier
 import org.mewx.wenku8.data.local.db.Wenku8Database
 import org.mewx.wenku8.data.local.preferences.UserPreferencesRepository
 import org.mewx.wenku8.data.media.ImageLoadHealthMonitor
@@ -320,15 +315,6 @@ class AppContainer(context: Context) {
         )
     }
 
-    val donorEntitlementRepository: DonorEntitlementRepository by lazy {
-        DonorEntitlementRepository(
-            transport = wenkuTransport,
-            store = DonorEntitlementStore(appContext.filesDir),
-            keyProvider = AndroidDonorDeviceKeyManager.create(appContext),
-            tokenVerifier = DonorTokenVerifier.production(),
-        )
-    }
-
     val serverNoticeAndUpdateRepository: ServerNoticeAndUpdateRepository by lazy {
         ServerNoticeAndUpdateRepository(
             transport = wenkuTransport,
@@ -481,19 +467,6 @@ class AppContainer(context: Context) {
             .build()
         builtLoader = loader
         return loader
-    }
-
-    /**
-     * Triggers daily (24h throttled) silent lease renewal in the background when this device holds
-     * a verified offline token.
-     */
-    fun triggerStartupDonorLeaseRenewal() {
-        if (!donorEntitlementRepository.isVerifiedNow()) return
-        applicationScope.launch {
-            runCatching {
-                donorEntitlementRepository.renewIfDue(force = false)
-            }
-        }
     }
 
     /**

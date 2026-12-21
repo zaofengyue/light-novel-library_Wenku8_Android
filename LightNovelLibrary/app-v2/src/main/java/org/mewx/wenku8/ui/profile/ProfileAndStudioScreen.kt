@@ -68,9 +68,6 @@ import kotlinx.coroutines.launch
 import org.mewx.wenku8.BuildConfig
 import org.mewx.wenku8.R
 import org.mewx.wenku8.api.Wenku8API
-import org.mewx.wenku8.data.donor.DonorEntitlementRepository
-import org.mewx.wenku8.data.donor.DonorEntitlementState
-import org.mewx.wenku8.data.donor.DonorEntryMode
 import org.mewx.wenku8.data.local.preferences.ReaderAppearanceConfig
 import org.mewx.wenku8.data.local.preferences.ReaderCaptionLayoutConfig
 import org.mewx.wenku8.data.local.preferences.Wenku8UserPreferences
@@ -214,8 +211,6 @@ fun ProfileAndStudioScreen(
     onVolumeKeyPagingChanged: (Boolean) -> Unit = {},
     ttsPreferencesActions: TtsPreferencesActions = TtsPreferencesActions(),
     userSessionRepository: UserSessionRepository? = null,
-    donorEntitlementRepository: DonorEntitlementRepository? = null,
-    donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
     onDonorHideAdsChanged: (Boolean) -> Unit = {},
     onDonorCardCollapsedChanged: (Boolean) -> Unit = {},
     onOpenDonorVerificationSheet: () -> Unit = {},
@@ -243,14 +238,6 @@ fun ProfileAndStudioScreen(
         }
     }
 
-    val donorState = if (donorEntitlementRepository != null) {
-        val state by donorEntitlementRepository.state.collectAsStateWithLifecycle()
-        state
-    } else {
-        DonorEntitlementState.Unverified
-    }
-    val verifiedDonorState = donorState as? DonorEntitlementState.Verified
-
     if (onOpenSettingsSection == null && localOpenSection != null) {
         ProfileSettingsSubscreen(
             section = localOpenSection!!,
@@ -273,13 +260,6 @@ fun ProfileAndStudioScreen(
             legacyV1StorageMigrator = legacyV1StorageMigrator,
             legacyMigrationCoordinator = legacyMigrationCoordinator,
             isPlayStoreChannel = isPlayStoreChannel,
-            donorEntryMode = donorEntryMode,
-            isDonorVerified = verifiedDonorState != null,
-            onTriggerHiddenDonorVerification = {
-                if (verifiedDonorState == null) {
-                    onOpenDonorVerificationSheet()
-                }
-            },
             modifier = Modifier.fillMaxSize(),
         )
         return
@@ -294,12 +274,6 @@ fun ProfileAndStudioScreen(
     val sessionState = if (userSessionRepository != null) {
         val state by userSessionRepository.sessionState.collectAsStateWithLifecycle()
         state
-    } else {
-        null
-    }
-    val donorNoticeEvent = if (donorEntitlementRepository != null) {
-        val ev by donorEntitlementRepository.noticeEvent.collectAsStateWithLifecycle()
-        ev
     } else {
         null
     }
@@ -589,340 +563,6 @@ private fun buildNetworkSummary(
             }
         }
         AutoRoutingModeState.RestoredDefaultAfterFallback -> stringResource(R.string.diag_auto_status_restored_default)
-    }
-}
-
-@Composable
-private fun CompactAppUpdateSegmentedRow(
-    index: Int,
-    count: Int,
-    listWidthDp: Dp,
-    appUpdateUiState: AppUpdateUiState?,
-    serverNoticeAndUpdateRepository: ServerNoticeAndUpdateRepository?,
-    isPlayStoreChannel: Boolean,
-    onManualCheckForUpdate: () -> Unit,
-    onStartDirectUpdateDownload: () -> Unit,
-    onCancelUpdateDownload: () -> Unit,
-    onCompleteAppUpdate: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val isEink = LocalEinkMode.current
-    val fontScale = LocalDensity.current.fontScale
-    val stackActionBelow = listWidthDp < 360.dp || fontScale > 1.15f
-
-    if (appUpdateUiState != null) {
-        val isHighlighted = appUpdateUiState is AppUpdateUiState.UpdateAvailable ||
-            appUpdateUiState is AppUpdateUiState.ReadyToInstall
-        val channelLabel = distributionChannelLabel(isPlayStoreChannel)
-        val statusLine = when (appUpdateUiState) {
-            AppUpdateUiState.Idle -> stringResource(
-                R.string.update_idle_channel_format,
-                BuildConfig.VERSION_NAME,
-                BuildConfig.VERSION_CODE,
-                channelLabel,
-            )
-            AppUpdateUiState.Checking -> stringResource(R.string.update_checking)
-            is AppUpdateUiState.UpToDate -> stringResource(
-                R.string.update_up_to_date_format,
-                appUpdateUiState.currentVersionCode,
-            )
-            is AppUpdateUiState.UpdateAvailable -> {
-                val verName = appUpdateUiState.versionName?.takeIf { it.isNotBlank() }
-                if (verName != null) {
-                    stringResource(
-                        R.string.update_available_card_version_format,
-                        verName,
-                        appUpdateUiState.targetVersionCode,
-                    )
-                } else {
-                    stringResource(
-                        R.string.update_available_card_format,
-                        appUpdateUiState.targetVersionCode,
-                    )
-                }
-            }
-            is AppUpdateUiState.Downloading -> {
-                val fraction = appUpdateUiState.progressFraction
-                if (fraction != null && appUpdateUiState.totalBytes >= 100L * 1024L) {
-                    stringResource(
-                        R.string.update_downloading_percent_mb_format,
-                        (fraction * 100f).toInt(),
-                        formatUpdateSizeMb(appUpdateUiState.bytesDownloaded),
-                        formatUpdateSizeMb(appUpdateUiState.totalBytes),
-                    )
-                } else if (fraction != null) {
-                    stringResource(R.string.update_downloading_percent_format, (fraction * 100f).toInt())
-                } else {
-                    stringResource(R.string.update_downloading)
-                }
-            }
-            AppUpdateUiState.ReadyToInstall -> stringResource(
-                if (isPlayStoreChannel) {
-                    R.string.update_ready_to_install
-                } else {
-                    R.string.update_ready_to_install_direct
-                },
-            )
-            is AppUpdateUiState.Failed -> if (appUpdateUiState.canOpenPlayStoreFallback) {
-                stringResource(R.string.update_play_check_failed)
-            } else {
-                stringResource(directFailureMessageRes(appUpdateUiState.failureReason))
-            }
-        }
-
-        val triggerUpdateAction: () -> Unit = {
-            when (appUpdateUiState) {
-                AppUpdateUiState.ReadyToInstall -> onCompleteAppUpdate()
-                is AppUpdateUiState.UpdateAvailable -> {
-                    when {
-                        appUpdateUiState.isPlayStoreManaged -> onManualCheckForUpdate()
-                        appUpdateUiState.supportsInAppDownload -> onStartDirectUpdateDownload()
-                        else -> {
-                            val url = appUpdateUiState.downloadPageUrl.orEmpty()
-                            if (url.isNotBlank()) {
-                                openSafeBrowserUrl(context, url)
-                            } else {
-                                onManualCheckForUpdate()
-                            }
-                        }
-                    }
-                }
-                AppUpdateUiState.Checking, is AppUpdateUiState.Downloading -> Unit
-                else -> onManualCheckForUpdate()
-            }
-        }
-
-        val hasInlinePrimaryAction = appUpdateUiState is AppUpdateUiState.ReadyToInstall ||
-            appUpdateUiState is AppUpdateUiState.UpdateAvailable
-
-        val primaryActionButton: @Composable () -> Unit = {
-            when (appUpdateUiState) {
-                AppUpdateUiState.ReadyToInstall -> {
-                    Button(
-                        onClick = onCompleteAppUpdate,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag(ProfileAccountTestTags.UPDATE_RESTART_INSTALL_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (isPlayStoreChannel) {
-                                    R.string.update_action_restart_install
-                                } else {
-                                    R.string.update_action_install_now
-                                },
-                            ),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                is AppUpdateUiState.UpdateAvailable -> {
-                    Button(
-                        onClick = triggerUpdateAction,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag(ProfileAccountTestTags.CHECK_UPDATE_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(
-                                if (appUpdateUiState.isPlayStoreManaged || appUpdateUiState.supportsInAppDownload) {
-                                    R.string.update_action_update_now
-                                } else {
-                                    R.string.update_action_download
-                                },
-                            ),
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                    }
-                }
-                else -> Unit
-            }
-        }
-
-        val isRowEnabled = appUpdateUiState !is AppUpdateUiState.Checking &&
-            appUpdateUiState !is AppUpdateUiState.Downloading
-
-        val hasDirectFallbackUrl = appUpdateUiState is AppUpdateUiState.Failed &&
-            !appUpdateUiState.canOpenPlayStoreFallback &&
-            !appUpdateUiState.fallbackDownloadPageUrl.isNullOrBlank()
-        val showBottomContent = (hasInlinePrimaryAction && stackActionBelow) ||
-            appUpdateUiState is AppUpdateUiState.Downloading ||
-            (appUpdateUiState is AppUpdateUiState.Failed &&
-                (appUpdateUiState.canOpenPlayStoreFallback || hasDirectFallbackUrl))
-
-        ProfileSegmentedSettingRow(
-            index = index,
-            count = count,
-            icon = Icons.Outlined.SystemUpdateAlt,
-            title = stringResource(R.string.update_action_check),
-            subtitle = statusLine,
-            enabled = isRowEnabled,
-            highlighted = isHighlighted && !isEink,
-            onClick = triggerUpdateAction,
-            modifier = Modifier.testTag(ProfileStudioTestTags.ENTRY_UPDATE),
-            trailingContent = when {
-                appUpdateUiState is AppUpdateUiState.Checking -> {
-                    {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
-                hasInlinePrimaryAction && !stackActionBelow -> primaryActionButton
-                appUpdateUiState is AppUpdateUiState.Downloading && !isPlayStoreChannel -> {
-                    {
-                        TextButton(
-                            onClick = onCancelUpdateDownload,
-                            modifier = Modifier.testTag(ProfileAccountTestTags.UPDATE_CANCEL_DOWNLOAD_BUTTON),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.update_action_cancel_download),
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-                appUpdateUiState is AppUpdateUiState.Downloading -> {
-                    { Spacer(modifier = Modifier.size(1.dp)) }
-                }
-                else -> null
-            },
-            bottomContent = if (showBottomContent) {
-                {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (hasInlinePrimaryAction && stackActionBelow) {
-                            primaryActionButton()
-                        }
-                        if (appUpdateUiState is AppUpdateUiState.Downloading) {
-                            val fraction = appUpdateUiState.progressFraction
-                            if (fraction != null) {
-                                LinearProgressIndicator(
-                                    progress = { fraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag(ProfileAccountTestTags.UPDATE_DOWNLOAD_PROGRESS),
-                                )
-                            } else {
-                                LinearProgressIndicator(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag(ProfileAccountTestTags.UPDATE_DOWNLOAD_PROGRESS),
-                                )
-                            }
-                        }
-                        if (appUpdateUiState is AppUpdateUiState.Failed &&
-                            appUpdateUiState.canOpenPlayStoreFallback
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.End,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                TextButton(
-                                    onClick = { openPlayStoreListing(context) },
-                                    modifier = Modifier.testTag(ProfileAccountTestTags.UPDATE_PLAY_FALLBACK_BUTTON),
-                                ) {
-                                    Text(text = stringResource(R.string.update_action_open_play_store))
-                                }
-                            }
-                        } else if (appUpdateUiState is AppUpdateUiState.Failed && hasDirectFallbackUrl) {
-                            val fallbackUrl = appUpdateUiState.fallbackDownloadPageUrl.orEmpty()
-                            Row(
-                                horizontalArrangement = Arrangement.End,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                TextButton(
-                                    onClick = { openSafeBrowserUrl(context, fallbackUrl) },
-                                    modifier = Modifier.testTag(ProfileAccountTestTags.UPDATE_DIRECT_FALLBACK_BUTTON),
-                                ) {
-                                    Text(text = stringResource(R.string.update_action_download))
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                null
-            },
-        )
-        return
-    }
-
-    if (serverNoticeAndUpdateRepository != null) {
-        var isChecking by remember { mutableStateOf(false) }
-        var statusLine by rememberSaveable { mutableStateOf<String?>(null) }
-        var pendingUpdate by remember { mutableStateOf<AppVersionCheckResult.UpdateAvailable?>(null) }
-        val checkingLabel = stringResource(R.string.update_checking)
-        val failedLabel = stringResource(R.string.update_check_failed)
-        val defaultSubtitle = stringResource(
-            R.string.update_idle_channel_format,
-            BuildConfig.VERSION_NAME,
-            BuildConfig.VERSION_CODE,
-            distributionChannelLabel(isPlayStoreChannel),
-        )
-
-        ProfileSegmentedSettingRow(
-            index = index,
-            count = count,
-            icon = Icons.Outlined.SystemUpdateAlt,
-            title = stringResource(R.string.update_action_check),
-            subtitle = statusLine ?: defaultSubtitle,
-            enabled = !isChecking,
-            onClick = {
-                scope.launch {
-                    isChecking = true
-                    statusLine = checkingLabel
-                    try {
-                        when (val res = serverNoticeAndUpdateRepository.checkForAppUpdate()) {
-                            is AppVersionCheckResult.UpToDate -> {
-                                statusLine = context.getString(
-                                    R.string.update_up_to_date_format,
-                                    res.currentVersionCode,
-                                )
-                            }
-                            is AppVersionCheckResult.UpdateAvailable -> {
-                                statusLine = null
-                                pendingUpdate = res
-                            }
-                            AppVersionCheckResult.NetworkOrParseFailure -> {
-                                statusLine = failedLabel
-                            }
-                        }
-                    } finally {
-                        isChecking = false
-                    }
-                }
-            },
-            modifier = Modifier.testTag(ProfileStudioTestTags.ENTRY_UPDATE),
-            trailingContent = if (isChecking) {
-                {
-                    CircularProgressIndicator(
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            } else {
-                null
-            },
-        )
-
-        pendingUpdate?.let { update ->
-            DirectUpdateAvailableDialog(
-                currentVersionCode = update.currentVersionCode,
-                latestVersionCode = update.latestVersionCode,
-                downloadPageUrl = update.downloadPageUrl,
-                onDismiss = { pendingUpdate = null },
-                onOpenDownloadUrl = { url ->
-                    pendingUpdate = null
-                    openSafeBrowserUrl(context, url)
-                },
-            )
-        }
     }
 }
 

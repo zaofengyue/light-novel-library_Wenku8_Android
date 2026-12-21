@@ -84,7 +84,6 @@ import org.mewx.wenku8.ui.detail.NovelDetailScreen
 import org.mewx.wenku8.ui.detail.NovelDetailTestTags
 import org.mewx.wenku8.ui.detail.ReaderLaunchRequest
 import org.mewx.wenku8.ui.discovery.DiscoveryTestTags
-import org.mewx.wenku8.ui.discovery.RankingsScreen
 import org.mewx.wenku8.ui.reader.ReaderTestTags
 import org.mewx.wenku8.ui.reader.ReaderTtsFloatingBar
 import org.mewx.wenku8.ui.reader.ReaderTtsUiState
@@ -223,75 +222,6 @@ class NarrowScreenLayoutRegressionTest {
                 .assertIsDisplayed()
                 .assertWithinViewport(360.dp)
         }
-    }
-
-    @Test
-    fun rankingsMetricSelector_preservesSegmentedRowOnNormalScreen_andUsesScrollableChipsOnNarrowScreen() {
-        val discoveryRepo = DiscoveryRepository(
-            database = database,
-            apiClient = gateway,
-        )
-
-        var widthDp by mutableStateOf(412.dp)
-        var fontScale by mutableFloatStateOf(1.0f)
-
-        composeTestRule.setContent {
-            ViewportHarness(widthDp = widthDp, fontScale = fontScale) {
-                RankingsScreen(
-                    discoveryRepository = discoveryRepo,
-                    appLanguage = Wenku8API.AppLanguage.SC,
-                    onOpenSearch = {},
-                    onNovelClicked = {},
-                    onOpenNetworkDiagnostics = {},
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // 1. Normal 412dp @ 1.0x renders full-width SingleChoiceSegmentedButtonRow across 4 metrics.
-        val firstNormalBounds = composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.VISITS.name)
-            .assertIsDisplayed()
-            .assertWithinViewport(412.dp)
-            .getUnclippedBoundsInRoot()
-        val lastNormalBounds = composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.WORD_COUNT.name)
-            .assertIsDisplayed()
-            .assertWithinViewport(412.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Expected segmented button row to span normal viewport width, got ${lastNormalBounds.right - firstNormalBounds.left}",
-            (lastNormalBounds.right - firstNormalBounds.left) >= 350.dp,
-        )
-
-        // 2. Narrow 320dp @ 1.0x uses horizontally scrollable FilterChips where trailing metrics stay reachable.
-        widthDp = 320.dp
-        composeTestRule.waitForIdle()
-
-        composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.WORD_COUNT.name)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.WORD_COUNT.name)
-            .assertIsSelected()
-
-        // 3. 360dp @ 1.3x font scale keeps scrollable FilterChips selectable without clipping.
-        widthDp = 360.dp
-        fontScale = 1.3f
-        composeTestRule.waitForIdle()
-
-        composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.FAVORITES.name)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule
-            .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.FAVORITES.name)
-            .assertIsSelected()
     }
 
     @Test

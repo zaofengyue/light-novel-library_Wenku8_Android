@@ -107,9 +107,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.mewx.wenku8.api.Wenku8API
 import org.mewx.wenku8.R
-import org.mewx.wenku8.data.donor.DonorEntitlementRepository
-import org.mewx.wenku8.data.donor.DonorEntitlementState
-import org.mewx.wenku8.data.donor.DonorEntryMode
 import org.mewx.wenku8.data.local.db.Wenku8Database
 import org.mewx.wenku8.data.local.preferences.ReaderAppearanceConfig
 import org.mewx.wenku8.data.local.preferences.ReaderCaptionLayoutConfig
@@ -150,21 +147,12 @@ import org.mewx.wenku8.ui.bookshelf.BookshelfScreen
 import org.mewx.wenku8.ui.components.TooltipIconButton
 import org.mewx.wenku8.ui.detail.NovelDetailScreen
 import org.mewx.wenku8.ui.detail.ReaderLaunchRequest
-import org.mewx.wenku8.ui.discovery.LatestScreen
-import org.mewx.wenku8.ui.discovery.PersistentSearchEntryPill
-import org.mewx.wenku8.ui.discovery.RankingsScreen
-import org.mewx.wenku8.ui.profile.AccountLoginBottomSheet
-import org.mewx.wenku8.ui.profile.DirectUpdateAvailableDialog
-import org.mewx.wenku8.ui.profile.InstallPermissionRequiredDialog
 import org.mewx.wenku8.ui.profile.ProfileAndStudioScreen
 import org.mewx.wenku8.ui.profile.ProfileSettingsSection
 import org.mewx.wenku8.ui.profile.ProfileSettingsSubscreen
 import org.mewx.wenku8.ui.profile.TtsPreferencesActions
 import org.mewx.wenku8.ui.profile.ReadingFootprintScreen
 import org.mewx.wenku8.ui.profile.ReadingFootprintTab
-import org.mewx.wenku8.ui.profile.ServerUpgradeRequiredDialog
-import org.mewx.wenku8.ui.profile.openPlayStoreListing
-import org.mewx.wenku8.ui.profile.openSafeBrowserUrl
 import org.mewx.wenku8.ui.reader.ArtbookLightboxOverlay
 import org.mewx.wenku8.ui.reader.ArtbookSourceAnchor
 import org.mewx.wenku8.ui.reader.UnifiedReaderScreen
@@ -399,8 +387,6 @@ fun AdaptiveMainScaffold(
     imageRouteRetryEpochOverride: Long = 0L,
     discoveryRepository: DiscoveryRepository? = null,
     userSessionRepository: UserSessionRepository? = null,
-    donorEntitlementRepository: DonorEntitlementRepository? = null,
-    donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
     onDonorHideAdsChanged: (Boolean) -> Unit = {},
     onDonorCardCollapsedChanged: (Boolean) -> Unit = {},
     serverNoticeAndUpdateRepository: ServerNoticeAndUpdateRepository? = null,
@@ -1506,8 +1492,6 @@ fun AdaptiveMainScaffold(
                                                 relayRouteController = relayRouteController,
                                                 discoveryRepository = discoveryRepository,
                                                 userSessionRepository = userSessionRepository,
-                                                donorEntitlementRepository = donorEntitlementRepository,
-                                                donorEntryMode = donorEntryMode,
                                                 onDonorHideAdsChanged = onDonorHideAdsChanged,
                                                 onDonorCardCollapsedChanged = onDonorCardCollapsedChanged,
                                                 onOpenDonorVerificationSheet = { isDonorVerificationSheetOpen = true },
@@ -1686,8 +1670,6 @@ fun AdaptiveMainScaffold(
                                                     relayRouteController = relayRouteController,
                                                     discoveryRepository = discoveryRepository,
                                                     userSessionRepository = userSessionRepository,
-                                                    donorEntitlementRepository = donorEntitlementRepository,
-                                                    donorEntryMode = donorEntryMode,
                                                     onDonorHideAdsChanged = onDonorHideAdsChanged,
                                                     onDonorCardCollapsedChanged = onDonorCardCollapsedChanged,
                                                     onOpenDonorVerificationSheet = { isDonorVerificationSheetOpen = true },
@@ -1821,12 +1803,6 @@ fun AdaptiveMainScaffold(
                         }
 
                         is ScaffoldSceneState.ProfileSettings -> {
-                            val isDonorVerified = if (donorEntitlementRepository != null) {
-                                val state by donorEntitlementRepository.state.collectAsStateWithLifecycle()
-                                state is DonorEntitlementState.Verified
-                            } else {
-                                false
-                            }
                             ProfileSettingsSubscreen(
                                 section = scene.section,
                                 preferences = effectivePreferences,
@@ -1853,13 +1829,6 @@ fun AdaptiveMainScaffold(
                                 legacyMigrationCoordinator = legacyMigrationCoordinator,
                                 isPlayStoreChannel = appUpdateCoordinator?.isPlayStoreChannel
                                     ?: (org.mewx.wenku8.BuildConfig.DISTRIBUTION_CHANNEL == "playstore"),
-                                donorEntryMode = donorEntryMode,
-                                isDonorVerified = isDonorVerified,
-                                onTriggerHiddenDonorVerification = {
-                                    if (!isDonorVerified) {
-                                        isDonorVerificationSheetOpen = true
-                                    }
-                                },
                             )
                         }
 
@@ -1966,159 +1935,6 @@ fun AdaptiveMainScaffold(
                 }
             }
         }
-        }
-
-        if (isLoginBottomSheetOpen && userSessionRepository != null) {
-            AccountLoginBottomSheet(
-                registerPageUrl = userSessionRepository.registerPageUrl,
-                onSubmitLogin = { identifier, password ->
-                    userSessionRepository.loginWithCredentials(identifier, password)
-                },
-                onDismiss = { isLoginBottomSheetOpen = false },
-                onLoginSuccess = { isLoginBottomSheetOpen = false },
-            )
-        }
-
-        if (isDonorVerificationSheetOpen && donorEntitlementRepository != null && donorEntryMode.isEnabled) {
-            val isPlayChannel = appUpdateCoordinator?.isPlayStoreChannel
-                ?: (org.mewx.wenku8.BuildConfig.DISTRIBUTION_CHANNEL == "playstore")
-            org.mewx.wenku8.ui.profile.DonorOtpVerificationSheet(
-                entryMode = donorEntryMode,
-                isPlayStoreChannel = isPlayChannel,
-                onRequestOtp = { email ->
-                    donorEntitlementRepository.requestOtp(email, appLanguage)
-                },
-                onVerifyOtp = { email, otp, deviceLabel ->
-                    donorEntitlementRepository.verifyOtp(email, otp, deviceLabel)
-                },
-                onDismiss = { isDonorVerificationSheetOpen = false },
-                onActivated = { activated ->
-                    isDonorVerificationSheetOpen = false
-                    onDonorHideAdsChanged(true)
-                    onDonorCardCollapsedChanged(false)
-                    val msgRes = if (activated.evictedOldestDevice) {
-                        R.string.donor_activated_evicted_snackbar
-                    } else {
-                        R.string.donor_activated_snackbar
-                    }
-                    scaffoldCoroutineScope.launch {
-                        updateSnackbarHostState.showSnackbar(
-                            message = scaffoldContext.getString(msgRes),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
-                },
-            )
-        }
-
-        if (canSurfaceAppUpdatePrompt &&
-            pendingAutoUpdatePrompt is AppUpdateAutoPrompt.DirectDownloadDialog &&
-            appUpdateCoordinator != null
-        ) {
-            val localizedNotes = if (appLanguage == Wenku8API.AppLanguage.TC) {
-                pendingAutoUpdatePrompt.releaseNotesTc?.takeIf { it.isNotBlank() }
-                    ?: pendingAutoUpdatePrompt.releaseNotesSc
-            } else {
-                pendingAutoUpdatePrompt.releaseNotesSc?.takeIf { it.isNotBlank() }
-                    ?: pendingAutoUpdatePrompt.releaseNotesTc
-            }
-            DirectUpdateAvailableDialog(
-                currentVersionCode = pendingAutoUpdatePrompt.currentVersionCode,
-                latestVersionCode = pendingAutoUpdatePrompt.targetVersionCode,
-                downloadPageUrl = pendingAutoUpdatePrompt.downloadPageUrl,
-                versionName = pendingAutoUpdatePrompt.versionName,
-                sizeBytes = pendingAutoUpdatePrompt.sizeBytes,
-                releaseNotes = localizedNotes,
-                supportsInAppDownload = pendingAutoUpdatePrompt.supportsInAppDownload,
-                onDismiss = {
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = true)
-                    }
-                },
-                onStartInAppDownload = {
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = true)
-                    }
-                    appUpdateCoordinator.startDirectUpdateDownload()
-                },
-                onOpenDownloadUrl = { url ->
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = true)
-                    }
-                    if (onOpenDirectUpdateUrl != null) {
-                        onOpenDirectUpdateUrl(url)
-                    } else {
-                        openSafeBrowserUrl(scaffoldContext, url)
-                    }
-                },
-            )
-        }
-
-        if (activeScene !is ScaffoldSceneState.Reader &&
-            pendingAutoUpdatePrompt is AppUpdateAutoPrompt.InstallPermissionRequired &&
-            appUpdateCoordinator != null
-        ) {
-            InstallPermissionRequiredDialog(
-                restrictedByDevicePolicy = pendingAutoUpdatePrompt.restrictedByDevicePolicy,
-                fallbackDownloadPageUrl = pendingAutoUpdatePrompt.fallbackDownloadPageUrl,
-                onDismiss = {
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = false)
-                    }
-                },
-                onOpenInstallSettings = {
-                    appUpdateCoordinator.openInstallPermissionSettings()
-                },
-                onOpenFallbackUrl = { url ->
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = false)
-                    }
-                    if (onOpenDirectUpdateUrl != null) {
-                        onOpenDirectUpdateUrl(url)
-                    } else {
-                        openSafeBrowserUrl(scaffoldContext, url)
-                    }
-                },
-            )
-        }
-
-        if (activeScene !is ScaffoldSceneState.Reader &&
-            pendingAutoUpdatePrompt is AppUpdateAutoPrompt.RequiredUpgradeDialog &&
-            appUpdateCoordinator != null
-        ) {
-            ServerUpgradeRequiredDialog(
-                minVersionName = pendingAutoUpdatePrompt.minVersionName,
-                targetVersionCode = pendingAutoUpdatePrompt.targetVersionCode,
-                isPlayStoreChannel = pendingAutoUpdatePrompt.isPlayStoreChannel,
-                downloadPageUrl = pendingAutoUpdatePrompt.downloadPageUrl,
-                supportsInAppDownload = pendingAutoUpdatePrompt.supportsInAppDownload,
-                onDismiss = {
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = false)
-                    }
-                },
-                onUpgradeAction = {
-                    scaffoldCoroutineScope.launch {
-                        appUpdateCoordinator.dismissAutoPrompt(suppressForThisVersion = false)
-                    }
-                    if (pendingAutoUpdatePrompt.isPlayStoreChannel) {
-                        openPlayStoreListing(scaffoldContext)
-                    } else {
-                        val startedInApp = pendingAutoUpdatePrompt.supportsInAppDownload &&
-                            appUpdateCoordinator.startDirectUpdateDownload()
-                        if (!startedInApp) {
-                            val url = pendingAutoUpdatePrompt.downloadPageUrl.orEmpty()
-                            if (url.isNotBlank()) {
-                                if (onOpenDirectUpdateUrl != null) {
-                                    onOpenDirectUpdateUrl(url)
-                                } else {
-                                    openSafeBrowserUrl(scaffoldContext, url)
-                                }
-                            }
-                        }
-                    }
-                },
-            )
         }
 
         val isOnStorageSettingsSubscreen = activeScene is ScaffoldSceneState.ProfileSettings &&
@@ -2283,8 +2099,6 @@ private fun MainDestinationBody(
     relayRouteController: RelayRouteController?,
     discoveryRepository: DiscoveryRepository?,
     userSessionRepository: UserSessionRepository?,
-    donorEntitlementRepository: DonorEntitlementRepository?,
-    donorEntryMode: DonorEntryMode,
     onDonorHideAdsChanged: (Boolean) -> Unit,
     onDonorCardCollapsedChanged: (Boolean) -> Unit,
     onOpenDonorVerificationSheet: () -> Unit,
@@ -2345,46 +2159,6 @@ private fun MainDestinationBody(
             onLocalQueryChanged = onBookshelfLocalQueryChanged,
             activeFilterKeyOverride = bookshelfActiveFilterKey,
             onActiveFilterKeyChanged = onBookshelfActiveFilterKeyChanged,
-            reselectScrollToTopTrigger = reselectScrollToTopTrigger,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-                .testTag(MainScaffoldTestTags.DESTINATION_SCREEN_PREFIX + selectedDestination.routeKey),
-        )
-        return
-    }
-
-    if (discoveryRepository != null && selectedDestination == TopLevelDestination.LATEST) {
-        LatestScreen(
-            discoveryRepository = discoveryRepository,
-            appLanguage = appLanguage,
-            onOpenSearch = {
-                onOpenSearchWithOrigin(Wenku8SharedElementKeys.SEARCH_BAR_DEFAULT_ORIGIN)
-            },
-            onNovelClicked = { item ->
-                onNovelClickedWithOrigin(item, Wenku8SharedElementKeys.NOVEL_DEFAULT_ORIGIN)
-            },
-            onOpenNetworkDiagnostics = onOpenNetworkDiagnostics,
-            reselectScrollToTopTrigger = reselectScrollToTopTrigger,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-                .testTag(MainScaffoldTestTags.DESTINATION_SCREEN_PREFIX + selectedDestination.routeKey),
-        )
-        return
-    }
-
-    if (discoveryRepository != null && selectedDestination == TopLevelDestination.RANKINGS) {
-        RankingsScreen(
-            discoveryRepository = discoveryRepository,
-            appLanguage = appLanguage,
-            onOpenSearch = {
-                onOpenSearchWithOrigin(Wenku8SharedElementKeys.SEARCH_BAR_DEFAULT_ORIGIN)
-            },
-            onNovelClicked = { item ->
-                onNovelClickedWithOrigin(item, Wenku8SharedElementKeys.NOVEL_DEFAULT_ORIGIN)
-            },
-            onOpenNetworkDiagnostics = onOpenNetworkDiagnostics,
             reselectScrollToTopTrigger = reselectScrollToTopTrigger,
             modifier = Modifier
                 .fillMaxSize()
@@ -2465,8 +2239,6 @@ private fun MainDestinationBody(
             onVolumeKeyPagingChanged = onVolumeKeyPagingChanged,
             ttsPreferencesActions = ttsPreferencesActions,
             userSessionRepository = userSessionRepository,
-            donorEntitlementRepository = donorEntitlementRepository,
-            donorEntryMode = donorEntryMode,
             onDonorHideAdsChanged = onDonorHideAdsChanged,
             onDonorCardCollapsedChanged = onDonorCardCollapsedChanged,
             onOpenDonorVerificationSheet = onOpenDonorVerificationSheet,
@@ -2549,10 +2321,6 @@ private fun MainDestinationBody(
                     }
                 }
             }
-        }
-
-        item(key = "persistent_search_pill") {
-            PersistentSearchEntryPill(onOpenSearch = onOpenSearch)
         }
 
         item(key = "destination_editorial_header") {

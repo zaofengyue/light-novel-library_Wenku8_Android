@@ -115,7 +115,6 @@ import kotlinx.coroutines.launch
 import org.mewx.wenku8.BuildConfig
 import org.mewx.wenku8.R
 import org.mewx.wenku8.api.Wenku8API
-import org.mewx.wenku8.data.donor.DonorEntryMode
 import org.mewx.wenku8.data.local.preferences.ReaderAppearanceConfig
 import org.mewx.wenku8.data.local.preferences.ReaderCaptionLayoutConfig
 import org.mewx.wenku8.data.local.preferences.Wenku8UserPreferences
@@ -496,9 +495,6 @@ fun ProfileSettingsSubscreen(
     legacyV1StorageMigrator: LegacyV1StorageMigrator? = null,
     legacyMigrationCoordinator: LegacyMigrationCoordinator? = null,
     isPlayStoreChannel: Boolean = BuildConfig.DISTRIBUTION_CHANNEL == "playstore",
-    donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
-    isDonorVerified: Boolean = false,
-    onTriggerHiddenDonorVerification: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var isCustomCacheCleanOpen by rememberSaveable(section) { mutableStateOf(false) }
@@ -633,9 +629,6 @@ fun ProfileSettingsSubscreen(
                     AboutAndFeedbackSettingsBody(
                         horizontalPadding = horizontalPadding,
                         isPlayStoreChannel = isPlayStoreChannel,
-                        donorEntryMode = donorEntryMode,
-                        isDonorVerified = isDonorVerified,
-                        onTriggerHiddenDonorVerification = onTriggerHiddenDonorVerification,
                         modifier = containerModifier,
                     )
                 }
@@ -2018,9 +2011,6 @@ private fun StorageAndBackupSettingsBody(
 private fun AboutAndFeedbackSettingsBody(
     horizontalPadding: androidx.compose.ui.unit.Dp,
     isPlayStoreChannel: Boolean,
-    donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
-    isDonorVerified: Boolean = false,
-    onTriggerHiddenDonorVerification: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -2124,9 +2114,6 @@ private fun AboutAndFeedbackSettingsBody(
     if (showAboutDialog) {
         ProfileAboutWenkuDialog(
             onDismiss = { showAboutDialog = false },
-            donorEntryMode = donorEntryMode,
-            isDonorVerified = isDonorVerified,
-            onTriggerHiddenDonorVerification = onTriggerHiddenDonorVerification,
         )
     }
 }
@@ -2240,17 +2227,10 @@ internal const val HIDDEN_VERIFICATION_TAP_TIMEOUT_MS: Long = 1_500L
 @Composable
 internal fun ProfileAboutWenkuDialog(
     onDismiss: () -> Unit,
-    donorEntryMode: DonorEntryMode = DonorEntryMode.fromConfigValue(),
-    isDonorVerified: Boolean = false,
-    onTriggerHiddenDonorVerification: () -> Unit = {},
-    elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     val context = LocalContext.current
     val isEink = LocalEinkMode.current
-    val hapticFeedback = LocalHapticFeedback.current
     var versionTapCount by rememberSaveable { mutableIntStateOf(0) }
-    var channelTapCount by remember { mutableIntStateOf(0) }
-    var lastChannelTapAtMs by remember { mutableLongStateOf(0L) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2281,36 +2261,7 @@ internal fun ProfileAboutWenkuDialog(
                             .testTag(ProfileStudioTestTags.ABOUT_VERSION_TAP_TARGET),
                     )
 
-                    val channelTapModifier = if (donorEntryMode.isHiddenGestureEnabled && !isDonorVerified) {
-                        Modifier
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable {
-                                val nowMs = elapsedRealtimeMs()
-                                val nextCount = if (
-                                    lastChannelTapAtMs > 0L &&
-                                    nowMs - lastChannelTapAtMs <= HIDDEN_VERIFICATION_TAP_TIMEOUT_MS
-                                ) {
-                                    channelTapCount + 1
-                                } else {
-                                    1
-                                }
-                                lastChannelTapAtMs = nowMs
-                                if (nextCount >= HIDDEN_VERIFICATION_REQUIRED_TAPS) {
-                                    channelTapCount = 0
-                                    lastChannelTapAtMs = 0L
-                                    onDismiss()
-                                    onTriggerHiddenDonorVerification()
-                                } else {
-                                    channelTapCount = nextCount
-                                    if (!isEink && nextCount in 4..6) {
-                                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    }
-                                }
-                            }
-                            .padding(vertical = 4.dp)
-                    } else {
-                        Modifier
-                    }
+                    val channelTapModifier = Modifier
 
                     Text(
                         text = stringResource(
