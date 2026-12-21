@@ -89,10 +89,6 @@ import org.mewx.wenku8.ui.reader.ReaderTestTags
 import org.mewx.wenku8.ui.reader.ReaderTtsFloatingBar
 import org.mewx.wenku8.ui.reader.ReaderTtsUiState
 import org.mewx.wenku8.ui.reader.UnifiedReaderScreen
-import org.mewx.wenku8.ui.reviews.ReviewScreensTestTags
-import org.mewx.wenku8.ui.reviews.ReviewThreadScreen
-import org.mewx.wenku8.ui.search.UnifiedSearchScreen
-import org.mewx.wenku8.ui.search.UnifiedSearchTestTags
 import org.mewx.wenku8.ui.theme.Wenku8ExpressiveTheme
 import org.mewx.wenku8.ui.theme.Wenku8ThemeMode
 import org.robolectric.RobolectricTestRunner
@@ -295,79 +291,6 @@ class NarrowScreenLayoutRegressionTest {
         composeTestRule.waitForIdle()
         composeTestRule
             .onNodeWithTag(DiscoveryTestTags.RANKING_METRIC_PREFIX + RankingMetric.FAVORITES.name)
-            .assertIsSelected()
-    }
-
-    @Test
-    fun unifiedSearchScreen_preservesFullBarOnNormalScreen_andCompactsCleanlyOnNarrowScreen() {
-        val discoveryRepo = DiscoveryRepository(
-            database = database,
-            apiClient = gateway,
-        )
-
-        var widthDp by mutableStateOf(412.dp)
-
-        composeTestRule.setContent {
-            ViewportHarness(widthDp = widthDp) {
-                UnifiedSearchScreen(
-                    discoveryRepository = discoveryRepo,
-                    appLanguage = Wenku8API.AppLanguage.SC,
-                    onNavigateBack = {},
-                    onNovelClicked = {},
-                    onOpenNetworkDiagnostics = {},
-                    autoFocusInputOnEntry = false,
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // 1. Normal 412dp @ 1.0x preserves full text submit Button ("搜索") and segmented scopes.
-        val normalSubmitBounds = composeTestRule
-            .onNodeWithTag(UnifiedSearchTestTags.SUBMIT_BUTTON)
-            .assertIsDisplayed()
-            .assertWithinViewport(412.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Normal screen submit button should keep full text button width, got ${normalSubmitBounds.width}",
-            normalSubmitBounds.width > 56.dp,
-        )
-        UnifiedSearchMode.entries.forEach { mode ->
-            composeTestRule
-                .onNodeWithTag(UnifiedSearchTestTags.MODE_BUTTON_PREFIX + mode.name)
-                .assertIsDisplayed()
-                .assertWithinViewport(412.dp)
-        }
-
-        // 2. Narrow 320dp @ 1.0x uses compact icon submit button + generous input width + scrollable scopes.
-        widthDp = 320.dp
-        composeTestRule.waitForIdle()
-
-        val narrowSubmitBounds = composeTestRule
-            .onNodeWithTag(UnifiedSearchTestTags.SUBMIT_BUTTON)
-            .assertIsDisplayed()
-            .assertWithinViewport(320.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Narrow screen submit button should be compact icon button, got ${narrowSubmitBounds.width}",
-            narrowSubmitBounds.width <= 52.dp,
-        )
-        val narrowInputBounds = composeTestRule
-            .onNodeWithTag(UnifiedSearchTestTags.QUERY_INPUT)
-            .assertIsDisplayed()
-            .assertWithinViewport(320.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Narrow search input should retain usable width >= 180dp, got ${narrowInputBounds.width}",
-            narrowInputBounds.width >= 180.dp,
-        )
-        composeTestRule
-            .onNodeWithTag(UnifiedSearchTestTags.MODE_BUTTON_PREFIX + UnifiedSearchMode.DIRECT_AID.name)
-            .performScrollTo()
-            .assertIsDisplayed()
-            .performClick()
-        composeTestRule.waitForIdle()
-        composeTestRule
-            .onNodeWithTag(UnifiedSearchTestTags.MODE_BUTTON_PREFIX + UnifiedSearchMode.DIRECT_AID.name)
             .assertIsSelected()
     }
 
@@ -646,88 +569,6 @@ class NarrowScreenLayoutRegressionTest {
         assertTrue(
             "Narrow reader scrubber slider should retain usable width >= 100dp, got ${scrubberBounds.width}",
             scrubberBounds.width >= 100.dp,
-        )
-    }
-
-    @Test
-    fun reviewReplyComposer_preservesTextSendOnNormalScreen_andCompactsToIconButtonOnNarrowScreen() {
-        gateway.replyPages[1] = ParsedReviewReplyPage(
-            totalPages = 1,
-            items = listOf(
-                ParsedReviewReplyItem(
-                    replyTimeFormatted = "2026-05-01 12:00",
-                    uid = 1001,
-                    userName = "奇诺旅人",
-                    content = "这是一段用来测试窄屏书评回复栏的书评正文内容。",
-                ),
-            ),
-        )
-        val reviewsRepo = ReviewsRepository(
-            database = database,
-            catalogGateway = gateway,
-            ioDispatcher = Dispatchers.Unconfined,
-        )
-        val thread = ReviewThreadCardItem(
-            rid = 9001,
-            uid = 1001,
-            userName = "奇诺旅人",
-            avatarUrl = "",
-            title = "第一卷读后感",
-            replyCount = 1,
-            postTimeFormatted = "2026-05-01 12:00",
-            lastReplyTimeFormatted = "2026-05-01 12:00",
-        )
-
-        var widthDp by mutableStateOf(412.dp)
-
-        composeTestRule.setContent {
-            ViewportHarness(widthDp = widthDp) {
-                ReviewThreadScreen(
-                    aid = 1306,
-                    novelTitle = "奇诺之旅",
-                    thread = thread,
-                    reviewsRepository = reviewsRepo,
-                    appLanguage = Wenku8API.AppLanguage.SC,
-                    onNavigateBack = {},
-                )
-            }
-        }
-        composeTestRule.waitForIdle()
-
-        // 1. Normal 412dp @ 1.0x preserves full text "发送回复" button.
-        composeTestRule.onNodeWithText("发送回复").assertIsDisplayed()
-        val normalSendBounds = composeTestRule
-            .onNodeWithTag(ReviewScreensTestTags.REVIEW_REPLY_SUBMIT_BUTTON)
-            .assertIsDisplayed()
-            .assertWithinViewport(412.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Normal screen reply submit button should keep text button width (> 60dp), got ${normalSendBounds.width}",
-            normalSendBounds.width > 60.dp,
-        )
-
-        // 2. Narrow 320dp @ 1.0x switches to compact 48dp icon-only send button while keeping wide input field.
-        widthDp = 320.dp
-        composeTestRule.waitForIdle()
-
-        composeTestRule.onAllNodesWithText("发送回复").assertCountEquals(0)
-        val narrowSendBounds = composeTestRule
-            .onNodeWithTag(ReviewScreensTestTags.REVIEW_REPLY_SUBMIT_BUTTON)
-            .assertIsDisplayed()
-            .assertWithinViewport(320.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Narrow screen reply submit button should be compact icon button (<= 52dp), got ${narrowSendBounds.width}",
-            narrowSendBounds.width <= 52.dp,
-        )
-        val narrowInputBounds = composeTestRule
-            .onNodeWithTag(ReviewScreensTestTags.REVIEW_REPLY_INPUT)
-            .assertIsDisplayed()
-            .assertWithinViewport(320.dp)
-            .getUnclippedBoundsInRoot()
-        assertTrue(
-            "Narrow reply input field should retain wide usable width (>= 200dp), got ${narrowInputBounds.width}",
-            narrowInputBounds.width >= 200.dp,
         )
     }
 

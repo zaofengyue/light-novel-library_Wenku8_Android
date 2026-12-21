@@ -235,7 +235,6 @@ class MainActivity : AppCompatActivity(), HardwareVolumeKeyHost {
                                 legacyV1StorageMigrator = appContainer.legacyV1StorageMigrator,
                                 legacyMigrationCoordinator = appContainer.legacyMigrationCoordinator,
                                 appLanguage = loadedPreferences.appLanguage,
-                                networkDiagnosticsViewModelFactory = appContainer.networkDiagnosticsViewModelFactory,
                                 autoOptimizeConnectionEnabled = loadedPreferences.autoOptimizeConnectionEnabled,
                                 onAutoOptimizeConnectionChanged = { enabled ->
                                     appContainer.relayRouteController.onUserToggledAutoOptimize(enabled)

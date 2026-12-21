@@ -99,7 +99,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -151,8 +150,6 @@ import org.mewx.wenku8.ui.bookshelf.BookshelfScreen
 import org.mewx.wenku8.ui.components.TooltipIconButton
 import org.mewx.wenku8.ui.detail.NovelDetailScreen
 import org.mewx.wenku8.ui.detail.ReaderLaunchRequest
-import org.mewx.wenku8.ui.diagnostics.NetworkDiagnosticsScreen
-import org.mewx.wenku8.ui.diagnostics.NetworkDiagnosticsViewModel
 import org.mewx.wenku8.ui.discovery.LatestScreen
 import org.mewx.wenku8.ui.discovery.PersistentSearchEntryPill
 import org.mewx.wenku8.ui.discovery.RankingsScreen
@@ -171,9 +168,6 @@ import org.mewx.wenku8.ui.profile.openSafeBrowserUrl
 import org.mewx.wenku8.ui.reader.ArtbookLightboxOverlay
 import org.mewx.wenku8.ui.reader.ArtbookSourceAnchor
 import org.mewx.wenku8.ui.reader.UnifiedReaderScreen
-import org.mewx.wenku8.ui.reviews.ReviewListScreen
-import org.mewx.wenku8.ui.reviews.ReviewThreadScreen
-import org.mewx.wenku8.ui.search.UnifiedSearchScreen
 import org.mewx.wenku8.ui.theme.AppScreenOrientationMode
 import org.mewx.wenku8.ui.theme.LocalEinkMode
 import org.mewx.wenku8.ui.theme.ProvideWenku8SharedTransition
@@ -422,7 +416,6 @@ fun AdaptiveMainScaffold(
     legacyV1StorageMigrator: LegacyV1StorageMigrator? = null,
     legacyMigrationCoordinator: LegacyMigrationCoordinator? = null,
     appLanguage: Wenku8API.AppLanguage = Wenku8API.AppLanguage.SC,
-    networkDiagnosticsViewModelFactory: NetworkDiagnosticsViewModel.Factory? = null,
     autoOptimizeConnectionEnabled: Boolean = false,
     onAutoOptimizeConnectionChanged: (Boolean) -> Unit = {},
     onBookshelfViewModeSelected: (BookshelfViewMode) -> Unit = {},
@@ -869,9 +862,6 @@ fun AdaptiveMainScaffold(
 
     val handleOpenNetworkDiagnostics = {
         onOpenNetworkDiagnostics()
-        if (networkDiagnosticsViewModelFactory != null) {
-            isNetworkDiagnosticsOpen = true
-        }
     }
 
     BoxWithConstraints(
@@ -890,9 +880,6 @@ fun AdaptiveMainScaffold(
             novelDownloadRepository != null
 
         val activeScene: ScaffoldSceneState = when {
-            isNetworkDiagnosticsOpen && networkDiagnosticsViewModelFactory != null -> {
-                ScaffoldSceneState.NetworkDiagnostics
-            }
             activeProfileSettingsSection == ProfileSettingsSection.TTS_SETTINGS -> {
                 ScaffoldSceneState.ProfileSettings(ProfileSettingsSection.TTS_SETTINGS)
             }
@@ -1807,26 +1794,7 @@ fun AdaptiveMainScaffold(
                             }
                         }
 
-                        is ScaffoldSceneState.SearchStudio -> {
-                            if (discoveryRepository != null) {
-                                UnifiedSearchScreen(
-                                    discoveryRepository = discoveryRepository,
-                                    appLanguage = appLanguage,
-                                    initialQuery = scene.initialQuery,
-                                    initialMode = scene.initialMode,
-                                    searchBarSharedOrigin = scene.searchBarOrigin,
-                                    onNavigateBack = {
-                                        sceneSaveableStateHolder.removeState(scene.saveableKey())
-                                        discoveryRepository.resetOnlineSearchSession()
-                                        isSearchStudioOpen = false
-                                        searchInitialQuery = ""
-                                    },
-                                    onNovelClicked = handleNovelClicked,
-                                    onNovelClickedWithOrigin = handleNovelClickedWithOrigin,
-                                    onOpenNetworkDiagnostics = handleOpenNetworkDiagnostics,
-                                )
-                            }
-                        }
+                        is ScaffoldSceneState.SearchStudio -> Unit
 
                         is ScaffoldSceneState.ReadingFootprint -> {
                             if (database != null) {
@@ -1930,40 +1898,9 @@ fun AdaptiveMainScaffold(
                             }
                         }
 
-                        is ScaffoldSceneState.ReviewList -> {
-                            if (reviewsRepository != null) {
-                                ReviewListScreen(
-                                    aid = scene.aid,
-                                    novelTitle = scene.novelTitle,
-                                    reviewsRepository = reviewsRepository,
-                                    appLanguage = appLanguage,
-                                    userSessionRepository = userSessionRepository,
-                                    onNavigateBack = clearActiveReviewsSession,
-                                    onOpenThread = { thread -> activeReviewThread = thread },
-                                    onOpenLoginSheet = { isLoginBottomSheetOpen = true },
-                                    onOpenNetworkDiagnostics = handleOpenNetworkDiagnostics,
-                                )
-                            }
-                        }
+                        is ScaffoldSceneState.ReviewList -> Unit
 
-                        is ScaffoldSceneState.ReviewThread -> {
-                            if (reviewsRepository != null) {
-                                ReviewThreadScreen(
-                                    aid = scene.aid,
-                                    novelTitle = scene.novelTitle,
-                                    thread = scene.thread,
-                                    reviewsRepository = reviewsRepository,
-                                    appLanguage = appLanguage,
-                                    userSessionRepository = userSessionRepository,
-                                    onNavigateBack = {
-                                        sceneSaveableStateHolder.removeState(scene.saveableKey())
-                                        activeReviewThread = null
-                                    },
-                                    onOpenLoginSheet = { isLoginBottomSheetOpen = true },
-                                    onOpenNetworkDiagnostics = handleOpenNetworkDiagnostics,
-                                )
-                            }
-                        }
+                        is ScaffoldSceneState.ReviewThread -> Unit
 
                         is ScaffoldSceneState.Reader -> {
                             if (database != null &&
@@ -2023,22 +1960,7 @@ fun AdaptiveMainScaffold(
                             }
                         }
 
-                        ScaffoldSceneState.NetworkDiagnostics -> {
-                            if (networkDiagnosticsViewModelFactory != null) {
-                                val diagnosticsViewModel: NetworkDiagnosticsViewModel = viewModel(
-                                    factory = networkDiagnosticsViewModelFactory,
-                                )
-                                NetworkDiagnosticsScreen(
-                                    viewModel = diagnosticsViewModel,
-                                    autoOptimizeEnabled = effectivePreferences.autoOptimizeConnectionEnabled,
-                                    onAutoOptimizeChanged = onAutoOptimizeConnectionChanged,
-                                    onNavigateBack = {
-                                        sceneSaveableStateHolder.removeState(scene.saveableKey())
-                                        isNetworkDiagnosticsOpen = false
-                                    },
-                                )
-                            }
-                        }
+                        ScaffoldSceneState.NetworkDiagnostics -> Unit
                     }
                     }
                 }

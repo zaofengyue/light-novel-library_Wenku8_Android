@@ -62,7 +62,6 @@ import org.mewx.wenku8.data.repository.ServerNoticeAndUpdateRepository
 import org.mewx.wenku8.data.repository.UserSessionRepository
 import org.mewx.wenku8.data.update.AppUpdateCoordinator
 import org.mewx.wenku8.data.update.ChannelAppUpdateFactory
-import org.mewx.wenku8.ui.diagnostics.NetworkDiagnosticsViewModel
 import android.os.SystemClock
 import java.io.File
 
@@ -301,16 +300,6 @@ class AppContainer(context: Context) {
                 }
             }
         }
-    }
-
-    val networkDiagnosticsViewModelFactory: NetworkDiagnosticsViewModel.Factory by lazy {
-        NetworkDiagnosticsViewModel.Factory(
-            endpointResolutionProvider = { DiagnosticsEndpointConfig.resolveFromCompiledApi() },
-            diagnosticsRunner = diagnosticsRunner,
-            relayRouteController = relayRouteController,
-            networkObserver = diagnosticsNetworkMonitor,
-            readOnlyApiCapability = readOnlyApiDiagnosticCapability,
-        )
     }
 
     val discoveryRepository: DiscoveryRepository by lazy {
